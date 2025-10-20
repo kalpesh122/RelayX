@@ -1,0 +1,172 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trace-capture
+  namespace: relayx
+  labels:
+    app: trace-capture
+    component: trace-graph
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: trace-capture
+  template:
+    metadata:
+      labels:
+        app: trace-capture
+        component: trace-graph
+    spec:
+      serviceAccountName: trace-capture
+      containers:
+      - name: trace-capture
+        image: gcr.io/relayx-prod/trace-capture:latest
+        ports:
+        - containerPort: 9090
+          name: grpc
+        env:
+        - name: ENV
+          value: "production"
+        - name: GRPC_PORT
+          value: "9090"
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: trace-secrets
+              key: database-url
+        - name: TOKEN_HKDF_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: trace-secrets
+              key: token-secret
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        livenessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - "nc -z localhost 9090"
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - "nc -z localhost 9090"
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 65532
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trace-capture
+  namespace: relayx
+  labels:
+    app: trace-capture
+    component: trace-graph
+spec:
+  type: ClusterIP
+  ports:
+  - port: 9090
+    targetPort: 9090
+    protocol: TCP
+    name: grpc
+  selector:
+    app: trace-capture
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trace-capture
+  namespace: relayx
+  labels:
+    app: trace-capture
+    component: trace-graph
+  annotations:
+    iam.gke.io/gcp-service-account: trace-capture@relayx-prod.iam.gserviceaccount.com
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: trace-capture
+  namespace: relayx
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: trace-capture
+  minReplicas: 3
+  maxReplicas: 15
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+      - type: Percent
+        value: 100
+        periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 180
+      policies:
+      - type: Percent
+        value: 25
+        periodSeconds: 60
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trace-capture
+  namespace: relayx
+spec:
+  podSelector:
+    matchLabels:
+      app: trace-capture
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: relayx
+    ports:
+    - protocol: TCP
+      port: 9090
+  egress:
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 5432  # PostgreSQL
+    - protocol: UDP
+      port: 53    # DNS

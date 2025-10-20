@@ -1,0 +1,632 @@
+openapi: 3.0.3
+info:
+  title: RevenueGrid API
+  description: Dynamic monetization system for Veriduct
+  version: 1.0.0
+  contact:
+    name: RevenueGrid Support
+    email: support@relayx.com
+
+servers:
+  - url: https://api.relayx.com/revenuegrid/v1
+    description: Production server
+  - url: http://localhost:8080/v1
+    description: Local development server
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      tags:
+        - Health
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  service:
+                    type: string
+                  timestamp:
+                    type: integer
+
+  /runtime/meter:
+    post:
+      summary: Submit metering event
+      tags:
+        - Runtime
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeterRequest'
+      responses:
+        '202':
+          description: Event accepted for processing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /runtime/usage:
+    get:
+      summary: Get usage metrics
+      tags:
+        - Runtime
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: feature_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: metric_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: period_start
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: period_end
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Usage data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /runtime/entitlements/check:
+    post:
+      summary: Check entitlement access
+      tags:
+        - Runtime
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntitlementCheckRequest'
+      responses:
+        '200':
+          description: Entitlement check result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntitlementCheckResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /runtime/quotes:
+    post:
+      summary: Generate pricing quote
+      tags:
+        - Runtime
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteRequest'
+      responses:
+        '200':
+          description: Generated quote
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /admin/invoices:
+    post:
+      summary: Create invoice
+      tags:
+        - Admin
+      security:
+        - adminAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                customer_id:
+                  type: string
+                  format: uuid
+              required:
+                - customer_id
+      responses:
+        '201':
+          description: Invoice created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /admin/invoices/{id}:
+    get:
+      summary: Get invoice
+      tags:
+        - Admin
+      security:
+        - adminAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Invoice details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/invoices/{id}/finalize:
+    post:
+      summary: Finalize invoice
+      tags:
+        - Admin
+      security:
+        - adminAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Invoice finalized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+
+  /admin/payments:
+    post:
+      summary: Create payment
+      tags:
+        - Admin
+      security:
+        - adminAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                invoice_id:
+                  type: string
+                  format: uuid
+                gateway:
+                  type: string
+                  enum: [stripe, razorpay]
+              required:
+                - invoice_id
+                - gateway
+      responses:
+        '201':
+          description: Payment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+
+  /admin/webhooks/{gateway}:
+    post:
+      summary: Handle payment gateway webhook
+      tags:
+        - Admin
+      security: []
+      parameters:
+        - name: gateway
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [stripe, razorpay]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Webhook processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    adminAuth:
+      type: http
+      scheme: bearer
+      description: Admin API token
+
+  schemas:
+    MeterRequest:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        event_id:
+          type: string
+        feature_id:
+          type: string
+          format: uuid
+        metric_id:
+          type: string
+          format: uuid
+        value:
+          type: number
+        occurred_at:
+          type: string
+          format: date-time
+        metadata:
+          type: object
+      required:
+        - event_id
+        - feature_id
+        - metric_id
+        - value
+
+    UsageResponse:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        usage:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeatureUsage'
+        billing_period:
+          $ref: '#/components/schemas/BillingPeriod'
+
+    FeatureUsage:
+      type: object
+      properties:
+        feature_id:
+          type: string
+          format: uuid
+        feature_name:
+          type: string
+        metrics:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricUsage'
+
+    MetricUsage:
+      type: object
+      properties:
+        metric_id:
+          type: string
+          format: uuid
+        metric_name:
+          type: string
+        unit:
+          type: string
+        usage_value:
+          type: number
+        billable_value:
+          type: number
+        quota_limit:
+          type: integer
+        quota_used:
+          type: integer
+
+    BillingPeriod:
+      type: object
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+
+    EntitlementCheckRequest:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        feature_id:
+          type: string
+          format: uuid
+        usage:
+          type: number
+      required:
+        - feature_id
+
+    EntitlementCheckResponse:
+      type: object
+      properties:
+        allowed:
+          type: boolean
+        status:
+          type: string
+          enum: [active, warn, softcap, hardcap]
+        quota_limit:
+          type: integer
+        quota_used:
+          type: integer
+        quota_remaining:
+          type: integer
+        reset_at:
+          type: string
+          format: date-time
+        warning_message:
+          type: string
+
+    QuoteRequest:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        plan_id:
+          type: string
+          format: uuid
+        features:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeatureQuoteRequest'
+        billing_period:
+          $ref: '#/components/schemas/BillingPeriod'
+        coupon_code:
+          type: string
+        apply_credits:
+          type: boolean
+
+    FeatureQuoteRequest:
+      type: object
+      properties:
+        feature_id:
+          type: string
+          format: uuid
+        estimated_usage:
+          type: number
+
+    QuoteResponse:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        plan_id:
+          type: string
+          format: uuid
+        currency:
+          type: string
+        subtotal:
+          type: number
+        discount_amount:
+          type: number
+        credit_applied:
+          type: number
+        tax_amount:
+          type: number
+        total:
+          type: number
+        line_items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuoteLineItem'
+        billing_period:
+          $ref: '#/components/schemas/BillingPeriod'
+
+    QuoteLineItem:
+      type: object
+      properties:
+        feature_id:
+          type: string
+          format: uuid
+        feature_name:
+          type: string
+        metric_id:
+          type: string
+          format: uuid
+        metric_name:
+          type: string
+        quantity:
+          type: number
+        unit_price:
+          type: number
+        amount:
+          type: number
+        tier_breakdown:
+          type: object
+
+    Invoice:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+          format: uuid
+        subscription_id:
+          type: string
+          format: uuid
+        invoice_number:
+          type: string
+        status:
+          type: string
+          enum: [draft, open, paid, void, uncollectible]
+        currency:
+          type: string
+        subtotal:
+          type: number
+        discount_amount:
+          type: number
+        credit_applied:
+          type: number
+        tax_amount:
+          type: number
+        total:
+          type: number
+        amount_due:
+          type: number
+        amount_paid:
+          type: number
+        billing_period_start:
+          type: string
+          format: date-time
+        billing_period_end:
+          type: string
+          format: date-time
+        due_date:
+          type: string
+          format: date-time
+        paid_at:
+          type: string
+          format: date-time
+        finalized_at:
+          type: string
+          format: date-time
+        line_items:
+          type: object
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoice_id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+          format: uuid
+        gateway:
+          type: string
+          enum: [stripe, razorpay]
+        gateway_payment_id:
+          type: string
+        amount:
+          type: number
+        currency:
+          type: string
+        status:
+          type: string
+          enum: [pending, processing, succeeded, failed, cancelled, refunded]
+        failure_reason:
+          type: string
+        gateway_fee:
+          type: number
+        net_amount:
+          type: number
+        processed_at:
+          type: string
+          format: date-time
+        refunded_at:
+          type: string
+          format: date-time
+        refund_reason:
+          type: string
+        metadata:
+          type: object
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

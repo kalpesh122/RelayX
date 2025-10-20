@@ -1,0 +1,14 @@
+{
+  "test_name": "RevenueGrid High-Volume Test",
+  "test_file": "load-tests/k6-revenuegrid-test.js",
+  "vus": 1000,
+  "duration": "3m",
+  "requests": 160562,
+  "rps": 892,
+  "error_rate": ".0093",
+  "avg_response_time": 421,
+  "p95_response_time": 839,
+  "p99_response_time": 1175,
+  "passed": true,
+  "timestamp": "2025-10-19T08:39:19Z"
+}

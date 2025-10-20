@@ -1,0 +1,193 @@
+# RevenueGrid Makefile
+# Dynamic monetization system for Veriduct
+
+.PHONY: all build test clean migrate docker k8s help
+
+# Variables
+PROJECT_ID ?= relayx-prod
+REGION ?= us-central1
+NAMESPACE ?= relayx
+
+# Go build variables
+GOOS ?= linux
+GOARCH ?= amd64
+CGO_ENABLED ?= 0
+
+# Docker build variables
+DOCKER_REGISTRY ?= gcr.io/$(PROJECT_ID)
+REV_API_IMAGE = $(DOCKER_REGISTRY)/rev-api
+REV_AGG_IMAGE = $(DOCKER_REGISTRY)/rev-agg
+REV_BILL_IMAGE = $(DOCKER_REGISTRY)/rev-bill
+REV_DUNNING_IMAGE = $(DOCKER_REGISTRY)/rev-dunning
+TAG ?= latest
+
+all: build
+
+help: ## Show this help message
+	@echo 'Usage: make [target]'
+	@echo ''
+	@echo 'Targets:'
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+build: ## Build all RevenueGrid binaries
+	@echo "Building RevenueGrid services..."
+	CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o bin/rev-api ./cmd/rev-api
+	CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o bin/rev-agg ./cmd/rev-agg
+	CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o bin/rev-bill ./cmd/rev-bill
+	CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o bin/rev-dunning ./cmd/rev-dunning
+
+test: ## Run RevenueGrid tests
+	@echo "Running RevenueGrid tests..."
+	go test -v ./pkg/rev/...
+	go test -v ./cmd/rev-api/...
+	go test -v ./cmd/rev-agg/...
+	go test -v ./cmd/rev-bill/...
+	go test -v ./cmd/rev-dunning/...
+
+migrate: ## Run database migrations
+	@echo "Running RevenueGrid migrations..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	migrate -path migrations -database "$(DATABASE_URL)" up
+
+migrate-down: ## Rollback database migrations
+	@echo "Rolling back RevenueGrid migrations..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	migrate -path migrations -database "$(DATABASE_URL)" down 1
+
+docker: ## Build all Docker images
+	@echo "Building RevenueGrid Docker images..."
+	docker build -f deploy/rev-api.Dockerfile -t $(REV_API_IMAGE):$(TAG) .
+	docker build -f deploy/rev-agg.Dockerfile -t $(REV_AGG_IMAGE):$(TAG) .
+	docker build -f deploy/rev-bill.Dockerfile -t $(REV_BILL_IMAGE):$(TAG) .
+	docker build -f deploy/rev-dunning.Dockerfile -t $(REV_DUNNING_IMAGE):$(TAG) .
+
+docker-push: docker ## Build and push Docker images
+	@echo "Pushing RevenueGrid Docker images..."
+	docker push $(REV_API_IMAGE):$(TAG)
+	docker push $(REV_AGG_IMAGE):$(TAG)
+	docker push $(REV_BILL_IMAGE):$(TAG)
+	docker push $(REV_DUNNING_IMAGE):$(TAG)
+
+k8s-apply: ## Apply Kubernetes manifests
+	@echo "Applying RevenueGrid Kubernetes manifests..."
+	kubectl apply -f deploy/k8s/revenuegrid.yaml
+
+k8s-delete: ## Delete Kubernetes resources
+	@echo "Deleting RevenueGrid Kubernetes resources..."
+	kubectl delete -f deploy/k8s/revenuegrid.yaml --ignore-not-found
+
+k8s-status: ## Show Kubernetes resource status
+	@echo "RevenueGrid Kubernetes resources:"
+	kubectl get pods,svc,hpa -l component=revenuegrid -n $(NAMESPACE)
+
+logs-api: ## View rev-api logs
+	kubectl logs -l app=rev-api -n $(NAMESPACE) --tail=100 -f
+
+logs-agg: ## View rev-agg logs
+	kubectl logs -l app=rev-agg -n $(NAMESPACE) --tail=100 -f
+
+logs-bill: ## View rev-bill logs
+	kubectl logs -l app=rev-bill -n $(NAMESPACE) --tail=100 -f
+
+logs-dunning: ## View rev-dunning logs
+	kubectl logs -l app=rev-dunning -n $(NAMESPACE) --tail=100 -f
+
+run-api: ## Run rev-api locally
+	@echo "Starting RevenueGrid API server..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	ENV=development \
+	PORT=8080 \
+	REDIS_URL=redis://localhost:6379 \
+	ADMIN_API_TOKEN=admin-test-token \
+	./bin/rev-api
+
+run-agg: ## Run rev-agg locally
+	@echo "Starting RevenueGrid aggregation service..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	ENV=development \
+	REDIS_URL=redis://localhost:6379 \
+	AGGREGATION_BATCH_SIZE=50 \
+	./bin/rev-agg
+
+run-bill: ## Run rev-bill locally
+	@echo "Starting RevenueGrid billing service..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	ENV=development \
+	./bin/rev-bill
+
+run-dunning: ## Run rev-dunning locally
+	@echo "Starting RevenueGrid dunning service..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	ENV=development \
+	DUNNING_MAX_RETRIES=3 \
+	DUNNING_SUSPEND_AFTER_HOURS=336 \
+	DUNNING_CANCEL_AFTER_HOURS=720 \
+	./bin/rev-dunning
+
+clean: ## Clean build artifacts
+	@echo "Cleaning build artifacts..."
+	rm -rf bin/
+	go clean -cache
+	docker image prune -f
+
+setup-secrets: ## Create Kubernetes secrets (requires environment variables)
+	@echo "Creating RevenueGrid secrets..."
+	@if [ -z "$(DATABASE_URL)" ]; then echo "ERROR: DATABASE_URL required"; exit 1; fi
+	@if [ -z "$(REDIS_URL)" ]; then echo "ERROR: REDIS_URL required"; exit 1; fi
+	@if [ -z "$(ADMIN_API_TOKEN)" ]; then echo "ERROR: ADMIN_API_TOKEN required"; exit 1; fi
+	kubectl create secret generic revenuegrid-secrets \
+		--from-literal=database-url="$(DATABASE_URL)" \
+		--from-literal=redis-url="$(REDIS_URL)" \
+		--from-literal=admin-token="$(ADMIN_API_TOKEN)" \
+		--from-literal=stripe-secret="$(STRIPE_SECRET_KEY)" \
+		--from-literal=razorpay-secret="$(RAZORPAY_KEY_SECRET)" \
+		-n $(NAMESPACE) \
+		--dry-run=client -o yaml | kubectl apply -f -
+
+dev-setup: ## Setup development environment
+	@echo "Setting up RevenueGrid development environment..."
+	@echo "Installing dependencies..."
+	go mod download
+	@echo "Building binaries..."
+	$(MAKE) build
+	@echo "Development setup complete!"
+
+load-test: ## Run basic load test against API
+	@echo "Running load test against RevenueGrid API..."
+	@if [ -z "$(API_URL)" ]; then \
+		echo "ERROR: API_URL environment variable is required (e.g., http://localhost:8080)"; \
+		exit 1; \
+	fi
+	curl -X POST $(API_URL)/v1/runtime/meter \
+		-H "Authorization: Bearer test-token" \
+		-H "X-Tenant-ID: test-tenant" \
+		-H "Content-Type: application/json" \
+		-d '{"event_id":"test-event-001","feature_id":"550e8400-e29b-41d4-a716-446655440101","metric_id":"550e8400-e29b-41d4-a716-446655440201","value":1.0}'
+
+openapi-validate: ## Validate OpenAPI specification
+	@echo "Validating RevenueGrid OpenAPI spec..."
+	swagger-codegen validate -i openapi/revenuegrid.yaml
+
+generate-client: ## Generate API client code
+	@echo "Generating RevenueGrid API client..."
+	swagger-codegen generate -i openapi/revenuegrid.yaml -l go -o client/
+
+.PHONY: all build test clean migrate docker k8s help run-api run-agg run-bill run-dunning logs-api logs-agg logs-bill logs-dunning setup-secrets dev-setup load-test openapi-validate generate-client

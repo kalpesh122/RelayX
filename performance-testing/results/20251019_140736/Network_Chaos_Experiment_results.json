@@ -1,0 +1,14 @@
+{
+  "test_name": "Network Chaos Experiment",
+  "test_file": "chaos-tests/network-chaos-experiment.js",
+  "vus": 100,
+  "duration": "5m",
+  "requests": 28717,
+  "rps": 95,
+  "error_rate": ".1009",
+  "avg_response_time": 424,
+  "p95_response_time": 676,
+  "p99_response_time": 1140,
+  "passed": true,
+  "timestamp": "2025-10-19T08:39:52Z"
+}

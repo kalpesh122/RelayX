@@ -1,0 +1,434 @@
+name: Performance Testing
+
+on:
+  schedule:
+    - cron: '0 1 * * 1'  # Weekly on Monday at 1 AM
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to test'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+        - staging
+        - production
+      duration:
+        description: 'Test duration in minutes'
+        required: true
+        default: '10'
+        type: string
+      users:
+        description: 'Number of concurrent users'
+        required: true
+        default: '100'
+        type: string
+
+env:
+  GO_VERSION: '1.22'
+
+jobs:
+  # Load testing
+  load-test:
+    name: Load Testing
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ env.GO_VERSION }}
+    
+    - name: Install k6
+      run: |
+        sudo gpg -k
+        sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+        echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+        sudo apt-get update
+        sudo apt-get install k6
+    
+    - name: Prepare test environment
+      run: |
+        # Set environment variables based on input or default to staging
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          echo "ENVIRONMENT=${{ github.event.inputs.environment }}" >> $GITHUB_ENV
+          echo "TEST_DURATION=${{ github.event.inputs.duration }}m" >> $GITHUB_ENV
+          echo "CONCURRENT_USERS=${{ github.event.inputs.users }}" >> $GITHUB_ENV
+        else
+          echo "ENVIRONMENT=staging" >> $GITHUB_ENV
+          echo "TEST_DURATION=10m" >> $GITHUB_ENV
+          echo "CONCURRENT_USERS=100" >> $GITHUB_ENV
+        fi
+        
+        # Set API URL based on environment
+        if [ "${ENVIRONMENT}" = "production" ]; then
+          echo "API_URL=${{ secrets.PROD_API_URL }}" >> $GITHUB_ENV
+          echo "API_KEY=${{ secrets.PROD_LOAD_TEST_API_KEY }}" >> $GITHUB_ENV
+        else
+          echo "API_URL=${{ secrets.STAGING_API_URL }}" >> $GITHUB_ENV
+          echo "API_KEY=${{ secrets.STAGING_LOAD_TEST_API_KEY }}" >> $GITHUB_ENV
+        fi
+    
+    - name: Create k6 test script
+      run: |
+        cat > load-test.js << 'EOF'
+        import http from 'k6/http';
+        import { check, sleep } from 'k6';
+        import { Rate, Trend } from 'k6/metrics';
+
+        // Custom metrics
+        const errorRate = new Rate('error_rate');
+        const eventIngestionDuration = new Trend('event_ingestion_duration');
+        const webhookDeliveryDuration = new Trend('webhook_delivery_duration');
+
+        export const options = {
+          stages: [
+            { duration: '2m', target: Math.floor(__ENV.CONCURRENT_USERS * 0.1) }, // Ramp up to 10%
+            { duration: '2m', target: Math.floor(__ENV.CONCURRENT_USERS * 0.5) }, // Ramp up to 50%
+            { duration: '2m', target: __ENV.CONCURRENT_USERS }, // Ramp up to 100%
+            { duration: __ENV.TEST_DURATION, target: __ENV.CONCURRENT_USERS }, // Stay at 100%
+            { duration: '2m', target: 0 }, // Ramp down
+          ],
+          thresholds: {
+            http_req_duration: ['p(95)<2000'], // 95% of requests should be below 2s
+            http_req_failed: ['rate<0.01'],    // Error rate should be less than 1%
+            error_rate: ['rate<0.01'],
+          },
+        };
+
+        const API_URL = __ENV.API_URL;
+        const API_KEY = __ENV.API_KEY;
+
+        export default function () {
+          const headers = {
+            'Authorization': `Bearer ${API_KEY}`,
+            'Content-Type': 'application/json',
+          };
+
+          // Test 1: Event ingestion
+          const eventPayload = JSON.stringify({
+            topic: `load-test.event.${Math.floor(Math.random() * 100)}`,
+            data: {
+              user_id: `user-${Math.floor(Math.random() * 10000)}`,
+              action: 'test-action',
+              timestamp: new Date().toISOString(),
+              metadata: {
+                test_run: __ENV.K6_RUN_ID || 'load-test',
+                concurrent_users: __ENV.CONCURRENT_USERS,
+              }
+            },
+            idempotency_key: `test-${Date.now()}-${Math.random()}`
+          });
+
+          const ingestResponse = http.post(`${API_URL}/v1/events`, eventPayload, { headers });
+          const ingestSuccess = check(ingestResponse, {
+            'event ingestion status is 201': (r) => r.status === 201,
+            'event ingestion response time < 2s': (r) => r.timings.duration < 2000,
+          });
+
+          errorRate.add(!ingestSuccess);
+          eventIngestionDuration.add(ingestResponse.timings.duration);
+
+          // Test 2: Health check
+          const healthResponse = http.get(`${API_URL}/health`);
+          check(healthResponse, {
+            'health check status is 200': (r) => r.status === 200,
+            'health check response time < 500ms': (r) => r.timings.duration < 500,
+          });
+
+          // Test 3: Management API (list tenants)
+          const tenantsResponse = http.get(`${API_URL}/admin/tenants`, { headers });
+          check(tenantsResponse, {
+            'tenants list status is 200': (r) => r.status === 200,
+            'tenants list response time < 1s': (r) => r.timings.duration < 1000,
+          });
+
+          // Test 4: WebSocket connection (basic check)
+          const wsHealthResponse = http.get(`${API_URL.replace('8080', '8082')}/health`);
+          check(wsHealthResponse, {
+            'websocket service status is 200': (r) => r.status === 200,
+          });
+
+          sleep(Math.random() * 2); // Random think time between 0-2 seconds
+        }
+        EOF
+    
+    - name: Run load test
+      run: |
+        k6 run \
+          --env API_URL=${{ env.API_URL }} \
+          --env API_KEY=${{ env.API_KEY }} \
+          --env CONCURRENT_USERS=${{ env.CONCURRENT_USERS }} \
+          --env TEST_DURATION=${{ env.TEST_DURATION }} \
+          --out json=results.json \
+          --out cloud \
+          load-test.js
+      continue-on-error: true
+    
+    - name: Generate performance report
+      run: |
+        cat > performance-report.md << 'EOF'
+        # RelayX Performance Test Report
+        
+        **Environment:** ${{ env.ENVIRONMENT }}
+        **Date:** $(date)
+        **Duration:** ${{ env.TEST_DURATION }}
+        **Concurrent Users:** ${{ env.CONCURRENT_USERS }}
+        **Commit:** ${{ github.sha }}
+        
+        ## Test Results
+        EOF
+        
+        # Extract key metrics from k6 results
+        if [ -f results.json ]; then
+          echo "## Key Metrics" >> performance-report.md
+          echo "" >> performance-report.md
+          
+          # Parse results.json for key metrics
+          go run << 'GOEOF'
+        package main
+        import (
+          "bufio"
+          "encoding/json"
+          "fmt"
+          "os"
+        )
+        
+        type Metric struct {
+          Type string `json:"type"`
+          Data struct {
+            Name  string  `json:"name"`
+            Value float64 `json:"value"`
+          } `json:"data"`
+        }
+        
+        func main() {
+          file, _ := os.Open("results.json")
+          defer file.Close()
+          scanner := bufio.NewScanner(file)
+          
+          metrics := make(map[string]float64)
+          
+          for scanner.Scan() {
+            var metric Metric
+            if err := json.Unmarshal(scanner.Bytes(), &metric); err == nil {
+              if metric.Type == "Point" {
+                metrics[metric.Data.Name] = metric.Data.Value
+              }
+            }
+          }
+          
+          fmt.Printf("- **Request Duration (P95):** %.2fms\n", metrics["http_req_duration{expected_response:true}"])
+          fmt.Printf("- **Request Duration (Average):** %.2fms\n", metrics["http_req_duration"])
+          fmt.Printf("- **Requests per Second:** %.2f\n", metrics["http_reqs"])
+          fmt.Printf("- **Error Rate:** %.2f%%\n", metrics["http_req_failed"]*100)
+          fmt.Printf("- **Data Received:** %.2f MB\n", metrics["data_received"]/1024/1024)
+          fmt.Printf("- **Data Sent:** %.2f MB\n", metrics["data_sent"]/1024/1024)
+        }
+        GOEOF
+        fi >> performance-report.md
+    
+    - name: Upload performance report
+      uses: actions/upload-artifact@v4
+      with:
+        name: performance-report-${{ env.ENVIRONMENT }}
+        path: |
+          performance-report.md
+          results.json
+    
+    - name: Comment PR with results
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const report = fs.readFileSync('performance-report.md', 'utf8');
+          
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: report
+          });
+
+  # Benchmark tests
+  benchmark:
+    name: Go Benchmarks
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ env.GO_VERSION }}
+    
+    - name: Run benchmarks
+      run: |
+        go test -bench=. -benchmem -benchtime=30s ./... > benchmark-results.txt
+        cat benchmark-results.txt
+    
+    - name: Store benchmark results
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Go Benchmark
+        tool: 'go'
+        output-file-path: benchmark-results.txt
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        comment-on-alert: true
+        alert-threshold: '150%'
+        fail-on-alert: true
+
+  # Database performance test
+  db-performance:
+    name: Database Performance
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: relayx_perf
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ env.GO_VERSION }}
+    
+    - name: Install pgbench
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y postgresql-client
+    
+    - name: Run database migrations
+      run: |
+        curl -L https://github.com/golang-migrate/migrate/releases/download/v4.16.2/migrate.linux-amd64.tar.gz | tar xvz
+        chmod +x migrate
+        ./migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/relayx_perf?sslmode=disable" up
+    
+    - name: Run custom database performance tests
+      run: |
+        cat > db-perf-test.sql << 'EOF'
+        -- Test event insertion performance
+        \timing on
+        
+        -- Insert test events
+        INSERT INTO events (id, tenant_id, topic, data, created_at)
+        SELECT 
+          gen_random_uuid(),
+          'test-tenant-' || (random() * 10)::int,
+          'test.topic.' || (random() * 100)::int,
+          '{"test": "data", "value": ' || generate_series || '}',
+          now() - interval '1 hour' * random()
+        FROM generate_series(1, 10000);
+        
+        -- Test query performance
+        SELECT COUNT(*) FROM events WHERE tenant_id LIKE 'test-tenant-%';
+        SELECT COUNT(*) FROM events WHERE topic LIKE 'test.topic.%';
+        SELECT COUNT(*) FROM events WHERE created_at > now() - interval '1 hour';
+        EOF
+        
+        psql postgres://postgres:postgres@localhost:5432/relayx_perf -f db-perf-test.sql > db-performance-results.txt
+        cat db-performance-results.txt
+    
+    - name: Upload database performance results
+      uses: actions/upload-artifact@v4
+      with:
+        name: database-performance-results
+        path: db-performance-results.txt
+
+  # Report results
+  performance-summary:
+    name: Performance Summary
+    runs-on: ubuntu-latest
+    needs: [load-test, benchmark, db-performance]
+    if: always()
+    
+    steps:
+    - name: Download all artifacts
+      uses: actions/download-artifact@v4
+    
+    - name: Generate summary report
+      run: |
+        echo "# RelayX Performance Test Summary" > summary.md
+        echo "" >> summary.md
+        echo "**Test Date:** $(date)" >> summary.md
+        echo "**Environment:** ${{ env.ENVIRONMENT || 'staging' }}" >> summary.md
+        echo "**Commit:** ${{ github.sha }}" >> summary.md
+        echo "" >> summary.md
+        
+        # Add load test results
+        if [ -d "performance-report-*" ]; then
+          echo "## Load Test Results" >> summary.md
+          cat performance-report-*/performance-report.md | grep -A 20 "## Key Metrics" >> summary.md
+        fi
+        
+        # Add benchmark results
+        if [ -f "benchmark-results.txt" ]; then
+          echo "## Go Benchmark Results" >> summary.md
+          echo '```' >> summary.md
+          head -20 benchmark-results.txt >> summary.md
+          echo '```' >> summary.md
+        fi
+        
+        # Add database results
+        if [ -f "database-performance-results/db-performance-results.txt" ]; then
+          echo "## Database Performance Results" >> summary.md
+          echo '```' >> summary.md
+          cat database-performance-results/db-performance-results.txt >> summary.md
+          echo '```' >> summary.md
+        fi
+    
+    - name: Notify team
+      uses: 8398a7/action-slack@v3
+      with:
+        status: custom
+        channel: '#performance'
+        custom_payload: |
+          {
+            text: "RelayX Performance Test Completed",
+            attachments: [{
+              color: "${{ needs.load-test.result == 'success' && needs.benchmark.result == 'success' && 'good' || 'warning' }}",
+              fields: [
+                {
+                  title: "Environment",
+                  value: "${{ env.ENVIRONMENT || 'staging' }}",
+                  short: true
+                },
+                {
+                  title: "Load Test",
+                  value: "${{ needs.load-test.result }}",
+                  short: true
+                },
+                {
+                  title: "Benchmarks", 
+                  value: "${{ needs.benchmark.result }}",
+                  short: true
+                },
+                {
+                  title: "Database",
+                  value: "${{ needs.db-performance.result }}",
+                  short: true
+                }
+              ]
+            }]
+          }
+        webhook_url: ${{ secrets.SLACK_WEBHOOK }}

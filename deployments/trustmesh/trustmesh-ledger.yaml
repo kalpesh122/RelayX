@@ -1,0 +1,159 @@
+# TrustMesh Ledger Service - Cloud Run Configuration
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: trustmesh-ledger
+  labels:
+    cloud.google.com/location: us-central1
+    run.googleapis.com/execution-environment: gen2
+  annotations:
+    run.googleapis.com/ingress: private
+    run.googleapis.com/vpc-access-connector: projects/PROJECT_ID/locations/us-central1/connectors/relayx-connector
+    run.googleapis.com/vpc-access-egress: private-ranges-only
+spec:
+  template:
+    metadata:
+      labels:
+        run.googleapis.com/execution-environment: gen2
+      annotations:
+        # Scale settings
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "10"
+        
+        # Resource allocation
+        run.googleapis.com/memory: "512Mi"
+        run.googleapis.com/cpu: "1000m"
+        
+        # Startup probe
+        run.googleapis.com/startup-cpu-boost: "true"
+        
+        # Service account
+        run.googleapis.com/service-account: trustmesh-ledger@PROJECT_ID.iam.gserviceaccount.com
+        
+        # SQL connection
+        run.googleapis.com/cloudsql-instances: PROJECT_ID:us-central1:relayx-postgres
+        
+    spec:
+      containerConcurrency: 100
+      timeoutSeconds: 300
+      containers:
+      - name: trustmesh-ledger
+        image: gcr.io/PROJECT_ID/trustmesh-ledger:latest
+        ports:
+        - name: http1
+          containerPort: 8080
+        env:
+        # Database configuration
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: database-config
+              key: connection_string
+        
+        # Application configuration
+        - name: LOG_LEVEL
+          value: "info"
+        - name: ENVIRONMENT
+          value: "production"
+        - name: METRICS_ADDR
+          value: ":9090"
+        
+        # TrustMesh specific config
+        - name: BLOCK_SEAL_INTERVAL
+          value: "30s"
+        - name: MAX_RECEIPTS_PER_BLOCK
+          value: "1000"
+        
+        # Google Cloud configuration
+        - name: GOOGLE_CLOUD_PROJECT
+          value: "PROJECT_ID"
+        - name: GOOGLE_APPLICATION_CREDENTIALS
+          value: "/var/secrets/google/key.json"
+        
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "500m"
+          limits:
+            memory: "512Mi"
+            cpu: "1000m"
+        
+        # Liveness and readiness probes
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 2
+        
+        # Startup probe for longer startup times
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 12
+        
+        # Volume mounts for secrets
+        volumeMounts:
+        - name: google-cloud-key
+          mountPath: /var/secrets/google
+          readOnly: true
+      
+      volumes:
+      - name: google-cloud-key
+        secret:
+          secretName: trustmesh-ledger-sa-key
+
+---
+# IAM Policy for service account
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMServiceAccount
+metadata:
+  name: trustmesh-ledger
+  annotations:
+    cnrm.cloud.google.com/project-id: PROJECT_ID
+spec:
+  displayName: "TrustMesh Ledger Service Account"
+  description: "Service account for TrustMesh Ledger service"
+
+---
+# IAM binding for Cloud SQL
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMPolicyMember
+metadata:
+  name: trustmesh-ledger-cloudsql
+spec:
+  member: serviceAccount:trustmesh-ledger@PROJECT_ID.iam.gserviceaccount.com
+  role: roles/cloudsql.client
+  resourceRef:
+    apiVersion: resourcemanager.cnrm.cloud.google.com/v1beta1
+    kind: Project
+    external: PROJECT_ID
+
+---
+# IAM binding for Secret Manager
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMPolicyMember
+metadata:
+  name: trustmesh-ledger-secrets
+spec:
+  member: serviceAccount:trustmesh-ledger@PROJECT_ID.iam.gserviceaccount.com
+  role: roles/secretmanager.secretAccessor
+  resourceRef:
+    apiVersion: resourcemanager.cnrm.cloud.google.com/v1beta1
+    kind: Project
+    external: PROJECT_ID

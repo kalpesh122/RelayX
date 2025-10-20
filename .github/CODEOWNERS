@@ -1,0 +1,44 @@
+# RelayX Code Owners
+# These owners will be automatically assigned as reviewers for PRs
+
+# Global owners
+* @backend-team
+
+# Core application code
+/cmd/ @backend-team @platform-team
+/internal/ @backend-team @platform-team
+
+# Database and migrations
+/migrations/ @backend-team @database-team
+/internal/db/ @backend-team @database-team
+
+# Infrastructure and deployment
+/terraform/ @platform-team @devops-team
+/deployments/ @platform-team @devops-team
+/.github/workflows/ @platform-team @devops-team
+/docker-compose.yml @platform-team @devops-team
+/Dockerfile @platform-team @devops-team
+
+# Security-sensitive files
+/internal/auth/ @backend-team @security-team
+/internal/crypto/ @backend-team @security-team
+
+# Configuration and environment
+/.env.* @backend-team @platform-team
+/internal/config/ @backend-team @platform-team
+
+# Documentation
+/README.md @backend-team @docs-team
+/docs/ @docs-team
+/terraform/README.md @platform-team @docs-team
+
+# CLI tool
+/cmd/relayx-cli/ @backend-team @cli-team
+/internal/cli/ @backend-team @cli-team
+
+# Observability
+/internal/observability/ @backend-team @sre-team
+
+# Dependencies
+/go.mod @backend-team
+/go.sum @backend-team

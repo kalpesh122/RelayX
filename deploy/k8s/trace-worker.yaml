@@ -1,0 +1,128 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trace-worker
+  namespace: relayx
+  labels:
+    app: trace-worker
+    component: trace-graph
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: trace-worker
+  template:
+    metadata:
+      labels:
+        app: trace-worker
+        component: trace-graph
+    spec:
+      serviceAccountName: trace-worker
+      containers:
+      - name: trace-worker
+        image: gcr.io/relayx-prod/trace-worker:latest
+        env:
+        - name: ENV
+          value: "production"
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: trace-secrets
+              key: database-url
+        - name: ERASURE_MAX_CONCURRENCY
+          value: "10"
+        - name: ERASURE_MAX_RETRIES
+          value: "3"
+        - name: ERASURE_BACKOFF_1
+          value: "200"
+        - name: ERASURE_BACKOFF_2
+          value: "2000"
+        - name: ERASURE_BACKOFF_3
+          value: "5000"
+        - name: LINEAGE_RETENTION_DAYS
+          value: "365"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 65532
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trace-worker
+  namespace: relayx
+  labels:
+    app: trace-worker
+    component: trace-graph
+  annotations:
+    iam.gke.io/gcp-service-account: trace-worker@relayx-prod.iam.gserviceaccount.com
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: trace-worker
+  namespace: relayx
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: trace-worker
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 25
+        periodSeconds: 60
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trace-worker
+  namespace: relayx
+spec:
+  podSelector:
+    matchLabels:
+      app: trace-worker
+  policyTypes:
+  - Egress
+  egress:
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 5432  # PostgreSQL
+    - protocol: TCP
+      port: 443   # HTTPS (for erasure API calls)
+    - protocol: TCP
+      port: 80    # HTTP (for erasure API calls)
+    - protocol: UDP
+      port: 53    # DNS

@@ -1,0 +1,14 @@
+{
+  "test_name": "Cross-Service Integration Test",
+  "test_file": "integration-tests/cross-service-test.js",
+  "vus": 200,
+  "duration": "4m",
+  "requests": 44484,
+  "rps": 185,
+  "error_rate": ".0629",
+  "avg_response_time": 317,
+  "p95_response_time": 739,
+  "p99_response_time": 1073,
+  "passed": true,
+  "timestamp": "2025-10-19T08:40:18Z"
+}

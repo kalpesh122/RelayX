@@ -1,0 +1,663 @@
+openapi: 3.0.3
+info:
+  title: TraceGraph API
+  description: Field-level data lineage and erasure orchestration API
+  version: 1.0.0
+  contact:
+    name: RelayX Engineering
+    email: engineering@relayx.com
+
+servers:
+  - url: https://api.relayx.com/v1/trace
+    description: Production
+  - url: https://staging-api.relayx.com/v1/trace
+    description: Staging
+
+security:
+  - BearerAuth: []
+
+paths:
+  /lookup:
+    post:
+      summary: Lookup identity lineage
+      description: Find all vendors that have seen a given identity
+      operationId: lookupIdentity
+      tags:
+        - Lineage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LookupRequest'
+      responses:
+        '200':
+          description: Successful lookup
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LookupResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /field-map:
+    post:
+      summary: Map field usage
+      description: Find where a specific field is used across vendors and subscriptions
+      operationId: fieldMap
+      tags:
+        - Lineage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FieldMapRequest'
+      responses:
+        '200':
+          description: Successful field mapping
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FieldMapResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /erasure-campaigns:
+    post:
+      summary: Create erasure campaign
+      description: Start a new data erasure campaign for an identity
+      operationId: createCampaign
+      tags:
+        - Erasure
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCampaignRequest'
+      responses:
+        '201':
+          description: Campaign created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateCampaignResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /erasure-campaigns/{id}:
+    get:
+      summary: Get campaign status
+      description: Retrieve the status of an erasure campaign
+      operationId: getCampaign
+      tags:
+        - Erasure
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: ulid
+          description: Campaign ID
+      responses:
+        '200':
+          description: Campaign status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignStatusResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /erasure-campaigns/{id}/cancel:
+    post:
+      summary: Cancel campaign
+      description: Cancel a running erasure campaign
+      operationId: cancelCampaign
+      tags:
+        - Erasure
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: ulid
+          description: Campaign ID
+      responses:
+        '200':
+          description: Campaign canceled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /erasure-tasks/{task_id}/retry:
+    post:
+      summary: Retry erasure task
+      description: Retry a failed erasure task
+      operationId: retryTask
+      tags:
+        - Erasure
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: Task ID
+      responses:
+        '200':
+          description: Task queued for retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /vendors:
+    post:
+      summary: Create vendor
+      description: Register a new downstream vendor
+      operationId: createVendor
+      tags:
+        - Vendors
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVendorRequest'
+      responses:
+        '201':
+          description: Vendor created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      summary: List vendors
+      description: Retrieve all registered vendors
+      operationId: listVendors
+      tags:
+        - Vendors
+      responses:
+        '200':
+          description: Vendor list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vendors:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VendorResponse'
+
+  /vendors/{vendor_id}:
+    get:
+      summary: Get vendor
+      description: Retrieve a specific vendor
+      operationId: getVendor
+      tags:
+        - Vendors
+      parameters:
+        - name: vendor_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: ulid
+          description: Vendor ID
+      responses:
+        '200':
+          description: Vendor information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Update vendor
+      description: Update vendor information
+      operationId: updateVendor
+      tags:
+        - Vendors
+      parameters:
+        - name: vendor_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: ulid
+          description: Vendor ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVendorRequest'
+      responses:
+        '200':
+          description: Vendor updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /endpoint-vendor-map:
+    post:
+      summary: Create endpoint mapping
+      description: Map an endpoint to a vendor
+      operationId: createEndpointMapping
+      tags:
+        - Vendors
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEndpointMappingRequest'
+      responses:
+        '201':
+          description: Mapping created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+
+  /retention:
+    put:
+      summary: Update retention policy
+      description: Configure field-level retention policies
+      operationId: updateRetentionPolicy
+      tags:
+        - Admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionPolicyRequest'
+      responses:
+        '200':
+          description: Retention policy updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: HMAC-signed bearer token
+
+  schemas:
+    LookupRequest:
+      type: object
+      required:
+        - identity
+      properties:
+        identity:
+          $ref: '#/components/schemas/IdentityRef'
+        since:
+          type: string
+          format: date-time
+          description: Start time for lookup window
+        until:
+          type: string
+          format: date-time
+          description: End time for lookup window
+
+    IdentityRef:
+      type: object
+      required:
+        - kind
+        - value
+      properties:
+        kind:
+          type: string
+          enum: [email, user_id, phone, customer_id, custom]
+          description: Type of identity
+        value:
+          type: string
+          description: Identity value (cleartext or base64 token)
+
+    LookupResponse:
+      type: object
+      properties:
+        vendors:
+          type: array
+          items:
+            $ref: '#/components/schemas/VendorLineage'
+
+    VendorLineage:
+      type: object
+      properties:
+        vendor_id:
+          type: string
+          format: ulid
+        name:
+          type: string
+        count:
+          type: integer
+          format: int64
+          description: Number of times identity was seen
+        first_seen:
+          type: string
+          format: date-time
+        last_seen:
+          type: string
+          format: date-time
+        paths:
+          type: array
+          items:
+            type: string
+          description: Field paths where identity was found
+
+    FieldMapRequest:
+      type: object
+      required:
+        - path
+      properties:
+        path:
+          type: string
+          description: JSONPath to field
+        since:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+
+    FieldMapResponse:
+      type: object
+      properties:
+        vendors:
+          type: array
+          items:
+            $ref: '#/components/schemas/VendorUsage'
+        subscriptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionUsage'
+
+    VendorUsage:
+      type: object
+      properties:
+        vendor_id:
+          type: string
+          format: ulid
+        count:
+          type: integer
+          format: int64
+
+    SubscriptionUsage:
+      type: object
+      properties:
+        subscription_id:
+          type: string
+          format: ulid
+        count:
+          type: integer
+          format: int64
+
+    CreateCampaignRequest:
+      type: object
+      required:
+        - identity
+      properties:
+        identity:
+          $ref: '#/components/schemas/IdentityRef'
+        since:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+        dry_run:
+          type: boolean
+          default: false
+          description: If true, only return estimates without creating campaign
+
+    CreateCampaignResponse:
+      type: object
+      properties:
+        campaign_id:
+          type: string
+          format: ulid
+        vendors:
+          type: array
+          items:
+            $ref: '#/components/schemas/VendorEstimate'
+
+    VendorEstimate:
+      type: object
+      properties:
+        vendor_id:
+          type: string
+          format: ulid
+        estimate_count:
+          type: integer
+          format: int64
+          description: Estimated number of records to be erased
+
+    CampaignStatusResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: ulid
+        status:
+          type: string
+          enum: [running, completed, canceled, failed]
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskInfo'
+
+    TaskInfo:
+      type: object
+      properties:
+        vendor_id:
+          type: string
+          format: ulid
+        status:
+          type: string
+          enum: [pending, inflight, completed, not_found, exception, canceled]
+        last_update:
+          type: string
+          format: date-time
+        receipt_ref:
+          type: object
+          additionalProperties: true
+          description: Receipt/proof data from vendor
+
+    CreateVendorRequest:
+      type: object
+      required:
+        - vendor_id
+        - name
+        - erasure_api_kind
+      properties:
+        vendor_id:
+          type: string
+          format: ulid
+        name:
+          type: string
+        erasure_api_kind:
+          type: string
+          enum: [http_template, webhook, noop]
+        auth_config:
+          type: object
+          additionalProperties: true
+          description: Authentication configuration for erasure API
+
+    VendorResponse:
+      type: object
+      properties:
+        vendor_id:
+          type: string
+          format: ulid
+        name:
+          type: string
+        erasure_api_kind:
+          type: string
+          enum: [http_template, webhook, noop]
+        auth_config:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateEndpointMappingRequest:
+      type: object
+      required:
+        - endpoint_id
+        - vendor_id
+      properties:
+        endpoint_id:
+          type: string
+          format: ulid
+        vendor_id:
+          type: string
+          format: ulid
+
+    RetentionPolicyRequest:
+      type: object
+      required:
+        - path
+        - keep_days
+        - action
+      properties:
+        path:
+          type: string
+          description: JSONPath pattern for fields
+        keep_days:
+          type: integer
+          minimum: 1
+          description: Number of days to retain data
+        action:
+          type: string
+          enum: [prune, mask, crypto_erase]
+          description: Action to take when retention expires
+
+    StatusResponse:
+      type: object
+      properties:
+        status:
+          type: string
+
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: "invalid_request"
+            message: "Invalid identity kind"
+            request_id: "req_123"
+
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: "unauthorized"
+            message: "Invalid or missing authentication token"
+
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: "not_found"
+            message: "Resource not found"
+
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: "internal_error"
+            message: "An unexpected error occurred"
+
+tags:
+  - name: Lineage
+    description: Identity and field lineage tracking
+  - name: Erasure
+    description: Data erasure campaigns and tasks
+  - name: Vendors
+    description: Vendor registry and mapping
+  - name: Admin
+    description: Administrative operations

@@ -1,0 +1,84 @@
+# Development Environment Configuration for RelayX
+
+# Basic Configuration
+project_id  = "your-gcp-project-dev"
+region      = "us-central1"
+environment = "dev"
+
+# Database Configuration (smaller for dev)
+database_tier      = "db-custom-1-3840"  # 1 vCPU, 3.75 GB RAM
+database_disk_size = 50                  # 50 GB SSD
+
+database_backup_config = {
+  enabled                        = true
+  start_time                     = "02:00"
+  location                       = "us"
+  point_in_time_recovery_enabled = false  # Disable for cost savings
+  transaction_log_retention_days = 3
+  retained_backups              = 7
+}
+
+# Redis Configuration (smaller for dev)
+redis_tier        = "BASIC"  # No HA for dev
+redis_memory_size = 1        # 1 GB memory
+
+# Application Secrets (use development values)
+api_key_secret = "dev-api-key-secret-not-for-production"
+webhook_secret = "dev-webhook-secret-not-for-production"
+
+# GitHub Configuration
+github_owner = "your-github-username-or-org"
+github_repo  = "relayx"
+
+# Application URLs
+api_base_url = "https://relayx-api-dev-your-hash-uc.a.run.app"
+
+# Monitoring Configuration
+notification_email = "dev-alerts@yourcompany.com"
+slack_webhook_url  = ""  # Optional for dev
+
+# Budget Configuration
+budget_amount = 100  # $100/month budget for dev
+budget_alert_thresholds = [75, 90, 100]
+
+# Cloud Run Configuration (smaller for dev)
+cloud_run_config = {
+  api = {
+    min_scale = 0  # Scale to zero when not in use
+    max_scale = 10
+    cpu       = "1"
+    memory    = "1Gi"
+  }
+  scheduler = {
+    min_scale = 0
+    max_scale = 5
+    cpu       = "1"
+    memory    = "1Gi"
+  }
+  delivery = {
+    min_scale = 0
+    max_scale = 10
+    cpu       = "1"
+    memory    = "1Gi"
+  }
+  websocket = {
+    min_scale = 0
+    max_scale = 5
+    cpu       = "1"
+    memory    = "1Gi"
+  }
+}
+
+# Security Configuration
+allowed_ingress_cidrs       = ["0.0.0.0/0"]
+enable_private_google_access = true
+
+# Feature Flags
+enable_monitoring     = true
+enable_logging        = true
+enable_tracing        = true
+enable_scheduled_jobs = false  # Disable scheduled jobs in dev
+
+# Backup and DR (minimal for dev)
+backup_retention_days      = 7
+enable_cross_region_backup = false

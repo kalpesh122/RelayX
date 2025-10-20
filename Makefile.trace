@@ -1,0 +1,188 @@
+# TraceGraph Makefile
+# Field-level data lineage and erasure orchestration
+
+.PHONY: all build test clean migrate proto docker k8s help
+
+# Variables
+PROJECT_ID ?= relayx-prod
+REGION ?= us-central1
+NAMESPACE ?= relayx
+
+# Go build variables
+GOOS ?= linux
+GOARCH ?= amd64
+CGO_ENABLED ?= 0
+
+# Docker build variables
+DOCKER_REGISTRY ?= gcr.io/$(PROJECT_ID)
+TRACE_API_IMAGE = $(DOCKER_REGISTRY)/trace-api
+TRACE_WORKER_IMAGE = $(DOCKER_REGISTRY)/trace-worker
+TRACE_CAPTURE_IMAGE = $(DOCKER_REGISTRY)/trace-capture
+TAG ?= latest
+
+all: build
+
+help: ## Show this help message
+	@echo 'Usage: make [target]'
+	@echo ''
+	@echo 'Targets:'
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+build: ## Build all TraceGraph binaries
+	@echo "Building TraceGraph services..."
+	CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o bin/trace-api ./cmd/trace-api
+	CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o bin/trace-worker ./cmd/trace-worker
+	CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o bin/trace-capture ./cmd/trace-capture
+
+proto: ## Generate protobuf code
+	@echo "Generating protobuf code..."
+	protoc --go_out=. --go-grpc_out=. proto/trace/*.proto
+
+test: ## Run TraceGraph tests
+	@echo "Running TraceGraph tests..."
+	go test -v ./pkg/trace/...
+	go test -v ./cmd/trace-api/...
+	go test -v ./cmd/trace-worker/...
+	go test -v ./cmd/trace-capture/...
+
+migrate: ## Run database migrations
+	@echo "Running TraceGraph migrations..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	migrate -path migrations -database "$(DATABASE_URL)" up
+
+migrate-down: ## Rollback database migrations
+	@echo "Rolling back TraceGraph migrations..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	migrate -path migrations -database "$(DATABASE_URL)" down 1
+
+docker: ## Build all Docker images
+	@echo "Building TraceGraph Docker images..."
+	docker build -f deploy/trace-api.Dockerfile -t $(TRACE_API_IMAGE):$(TAG) .
+	docker build -f deploy/trace-worker.Dockerfile -t $(TRACE_WORKER_IMAGE):$(TAG) .
+	docker build -f deploy/trace-capture.Dockerfile -t $(TRACE_CAPTURE_IMAGE):$(TAG) .
+
+docker-push: docker ## Build and push Docker images
+	@echo "Pushing TraceGraph Docker images..."
+	docker push $(TRACE_API_IMAGE):$(TAG)
+	docker push $(TRACE_WORKER_IMAGE):$(TAG)
+	docker push $(TRACE_CAPTURE_IMAGE):$(TAG)
+
+k8s-apply: ## Apply Kubernetes manifests
+	@echo "Applying TraceGraph Kubernetes manifests..."
+	kubectl apply -f deploy/k8s/trace-api.yaml
+	kubectl apply -f deploy/k8s/trace-worker.yaml
+	kubectl apply -f deploy/k8s/trace-capture.yaml
+
+k8s-delete: ## Delete Kubernetes resources
+	@echo "Deleting TraceGraph Kubernetes resources..."
+	kubectl delete -f deploy/k8s/trace-api.yaml --ignore-not-found
+	kubectl delete -f deploy/k8s/trace-worker.yaml --ignore-not-found
+	kubectl delete -f deploy/k8s/trace-capture.yaml --ignore-not-found
+
+k8s-status: ## Show Kubernetes resource status
+	@echo "TraceGraph Kubernetes resources:"
+	kubectl get pods,svc,hpa -l component=trace-graph -n $(NAMESPACE)
+
+logs-api: ## View trace-api logs
+	kubectl logs -l app=trace-api -n $(NAMESPACE) --tail=100 -f
+
+logs-worker: ## View trace-worker logs
+	kubectl logs -l app=trace-worker -n $(NAMESPACE) --tail=100 -f
+
+logs-capture: ## View trace-capture logs
+	kubectl logs -l app=trace-capture -n $(NAMESPACE) --tail=100 -f
+
+run-api: ## Run trace-api locally
+	@echo "Starting TraceGraph API server..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	@if [ -z "$(TOKEN_HKDF_SECRET)" ]; then \
+		echo "ERROR: TOKEN_HKDF_SECRET environment variable is required"; \
+		exit 1; \
+	fi
+	ENV=development \
+	PORT=8080 \
+	API_AUTH_TOKEN=test-token \
+	./bin/trace-api
+
+run-worker: ## Run trace-worker locally
+	@echo "Starting TraceGraph worker..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	ENV=development \
+	ERASURE_MAX_CONCURRENCY=5 \
+	./bin/trace-worker
+
+run-capture: ## Run trace-capture locally
+	@echo "Starting TraceGraph capture service..."
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "ERROR: DATABASE_URL environment variable is required"; \
+		exit 1; \
+	fi
+	@if [ -z "$(TOKEN_HKDF_SECRET)" ]; then \
+		echo "ERROR: TOKEN_HKDF_SECRET environment variable is required"; \
+		exit 1; \
+	fi
+	ENV=development \
+	GRPC_PORT=9090 \
+	./bin/trace-capture
+
+clean: ## Clean build artifacts
+	@echo "Cleaning build artifacts..."
+	rm -rf bin/
+	go clean -cache
+	docker image prune -f
+
+setup-secrets: ## Create Kubernetes secrets (requires environment variables)
+	@echo "Creating TraceGraph secrets..."
+	@if [ -z "$(DATABASE_URL)" ]; then echo "ERROR: DATABASE_URL required"; exit 1; fi
+	@if [ -z "$(TOKEN_HKDF_SECRET)" ]; then echo "ERROR: TOKEN_HKDF_SECRET required"; exit 1; fi
+	@if [ -z "$(API_AUTH_TOKEN)" ]; then echo "ERROR: API_AUTH_TOKEN required"; exit 1; fi
+	kubectl create secret generic trace-secrets \
+		--from-literal=database-url="$(DATABASE_URL)" \
+		--from-literal=token-secret="$(TOKEN_HKDF_SECRET)" \
+		--from-literal=api-token="$(API_AUTH_TOKEN)" \
+		-n $(NAMESPACE) \
+		--dry-run=client -o yaml | kubectl apply -f -
+
+dev-setup: ## Setup development environment
+	@echo "Setting up TraceGraph development environment..."
+	@echo "Installing dependencies..."
+	go mod download
+	@echo "Generating protobuf code..."
+	$(MAKE) proto
+	@echo "Building binaries..."
+	$(MAKE) build
+	@echo "Development setup complete!"
+
+load-test: ## Run basic load test against API
+	@echo "Running load test against TraceGraph API..."
+	@if [ -z "$(API_URL)" ]; then \
+		echo "ERROR: API_URL environment variable is required (e.g., http://localhost:8080)"; \
+		exit 1; \
+	fi
+	curl -X POST $(API_URL)/v1/trace/lookup \
+		-H "Authorization: Bearer test-token" \
+		-H "X-Tenant-ID: test-tenant" \
+		-H "Content-Type: application/json" \
+		-d '{"identity":{"kind":"email","value":"test@example.com"}}'
+
+openapi-validate: ## Validate OpenAPI specification
+	@echo "Validating TraceGraph OpenAPI spec..."
+	swagger-codegen validate -i openapi/trace.yaml
+
+generate-client: ## Generate API client code
+	@echo "Generating TraceGraph API client..."
+	swagger-codegen generate -i openapi/trace.yaml -l go -o client/
+
+.PHONY: all build test clean migrate proto docker k8s help run-api run-worker run-capture logs-api logs-worker logs-capture setup-secrets dev-setup load-test openapi-validate generate-client

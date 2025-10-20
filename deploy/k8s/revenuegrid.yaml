@@ -1,0 +1,388 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rev-api
+  namespace: relayx
+  labels:
+    app: rev-api
+    component: revenuegrid
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: rev-api
+  template:
+    metadata:
+      labels:
+        app: rev-api
+        component: revenuegrid
+    spec:
+      serviceAccountName: rev-api
+      containers:
+      - name: rev-api
+        image: gcr.io/relayx-prod/rev-api:latest
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: ENV
+          value: "production"
+        - name: PORT
+          value: "8080"
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: database-url
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: redis-url
+        - name: ADMIN_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: admin-token
+        - name: STRIPE_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: stripe-secret
+        - name: RAZORPAY_KEY_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: razorpay-secret
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 1000m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 65532
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rev-api
+  namespace: relayx
+  labels:
+    app: rev-api
+    component: revenuegrid
+spec:
+  type: ClusterIP
+  ports:
+  - port: 80
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: rev-api
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rev-agg
+  namespace: relayx
+  labels:
+    app: rev-agg
+    component: revenuegrid
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: rev-agg
+  template:
+    metadata:
+      labels:
+        app: rev-agg
+        component: revenuegrid
+    spec:
+      serviceAccountName: rev-agg
+      containers:
+      - name: rev-agg
+        image: gcr.io/relayx-prod/rev-agg:latest
+        env:
+        - name: ENV
+          value: "production"
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: database-url
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: redis-url
+        - name: AGGREGATION_BATCH_SIZE
+          value: "100"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 65532
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rev-bill
+  namespace: relayx
+  labels:
+    app: rev-bill
+    component: revenuegrid
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rev-bill
+  template:
+    metadata:
+      labels:
+        app: rev-bill
+        component: revenuegrid
+    spec:
+      serviceAccountName: rev-bill
+      containers:
+      - name: rev-bill
+        image: gcr.io/relayx-prod/rev-bill:latest
+        env:
+        - name: ENV
+          value: "production"
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: database-url
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 65532
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rev-dunning
+  namespace: relayx
+  labels:
+    app: rev-dunning
+    component: revenuegrid
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rev-dunning
+  template:
+    metadata:
+      labels:
+        app: rev-dunning
+        component: revenuegrid
+    spec:
+      serviceAccountName: rev-dunning
+      containers:
+      - name: rev-dunning
+        image: gcr.io/relayx-prod/rev-dunning:latest
+        env:
+        - name: ENV
+          value: "production"
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: revenuegrid-secrets
+              key: database-url
+        - name: DUNNING_MAX_RETRIES
+          value: "3"
+        - name: DUNNING_SUSPEND_AFTER_HOURS
+          value: "336"  # 14 days
+        - name: DUNNING_CANCEL_AFTER_HOURS
+          value: "720"  # 30 days
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 300m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 65532
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rev-api
+  namespace: relayx
+  labels:
+    app: rev-api
+    component: revenuegrid
+  annotations:
+    iam.gke.io/gcp-service-account: rev-api@relayx-prod.iam.gserviceaccount.com
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rev-agg
+  namespace: relayx
+  labels:
+    app: rev-agg
+    component: revenuegrid
+  annotations:
+    iam.gke.io/gcp-service-account: rev-agg@relayx-prod.iam.gserviceaccount.com
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rev-bill
+  namespace: relayx
+  labels:
+    app: rev-bill
+    component: revenuegrid
+  annotations:
+    iam.gke.io/gcp-service-account: rev-bill@relayx-prod.iam.gserviceaccount.com
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rev-dunning
+  namespace: relayx
+  labels:
+    app: rev-dunning
+    component: revenuegrid
+  annotations:
+    iam.gke.io/gcp-service-account: rev-dunning@relayx-prod.iam.gserviceaccount.com
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: rev-api
+  namespace: relayx
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: rev-api
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: rev-agg
+  namespace: relayx
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: rev-agg
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: revenuegrid
+  namespace: relayx
+spec:
+  podSelector:
+    matchLabels:
+      component: revenuegrid
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: relayx
+    ports:
+    - protocol: TCP
+      port: 8080
+  egress:
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 5432  # PostgreSQL
+    - protocol: TCP
+      port: 6379  # Redis
+    - protocol: TCP
+      port: 443   # HTTPS
+    - protocol: UDP
+      port: 53    # DNS

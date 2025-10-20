@@ -1,0 +1,824 @@
+openapi: 3.0.3
+info:
+  title: ComplianceHub API
+  description: |
+    ComplianceHub turns controls into code, collects evidence automatically, 
+    enforces policies at preflight, and produces auditor-ready packs.
+    
+    ## Authentication
+    
+    - **HMAC Authentication**: Admin/operator endpoints require HMAC signatures
+    - **Auditor Sessions**: Read-only access via signed tokens with scoped access
+    - **Public Endpoints**: Framework listing available without authentication
+    
+    ## Key Features
+    
+    - Automated control execution and compliance monitoring
+    - Evidence collection from internal Veriduct systems 
+    - Policy engine with JSON DSL for preflight enforcement
+    - Audit pack generation with PDF reports and ZIP evidence bundles
+    - WORM storage with configurable retention policies
+    - Multi-framework support (SOC 2, ISO 27001, GDPR, DPDP, HIPAA)
+  version: 1.0.0
+  contact:
+    name: Veriduct Engineering
+    url: https://veriduct.com
+  license:
+    name: Proprietary
+servers:
+  - url: https://compliance.veriduct.com/v1/compliance
+    description: Production API
+  - url: http://localhost:8080/v1/compliance
+    description: Local Development
+paths:
+  /frameworks:
+    get:
+      tags: [Framework Management]
+      summary: List compliance frameworks
+      description: Get all available compliance frameworks with optional coverage statistics
+      parameters:
+        - name: tenant_id
+          in: query
+          schema:
+            type: string
+          description: Tenant ID for coverage calculation
+      responses:
+        '200':
+          description: List of frameworks with coverage data
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FrameworkWithCoverage'
+  /controls:
+    get:
+      tags: [Control Management]
+      summary: List controls for framework
+      security:
+        - HMACAuth: []
+        - AuditorToken: []
+      parameters:
+        - name: framework
+          in: query
+          schema:
+            type: string
+          description: Framework key to filter controls
+        - name: tenant_id
+          in: query
+          schema:
+            type: string
+          description: Tenant ID for control status
+      responses:
+        '200':
+          description: List of controls with status
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ControlWithStatus'
+  /controls/{key}/run:
+    post:
+      tags: [Control Management]
+      summary: Execute control check
+      security:
+        - HMACAuth: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Control key identifier
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID for control execution
+      responses:
+        '200':
+          description: Control execution result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControlResult'
+        '400':
+          description: Bad request
+        '500':
+          description: Execution failed
+  /status/summary:
+    get:
+      tags: [Compliance Status]
+      summary: Get compliance summary
+      security:
+        - HMACAuth: []
+        - AuditorToken: []
+      parameters:
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID
+      responses:
+        '200':
+          description: Compliance summary with risk scores
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceSummary'
+  /violations:
+    get:
+      tags: [Violations]
+      summary: List compliance violations
+      security:
+        - HMACAuth: []
+        - AuditorToken: []
+      parameters:
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, resolved, acknowledged]
+          description: Filter by violation status
+      responses:
+        '200':
+          description: List of violations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Violation'
+  /policies:
+    get:
+      tags: [Policy Management]
+      summary: List policies
+      security:
+        - HMACAuth: []
+        - AuditorToken: []
+      parameters:
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID
+        - name: active
+          in: query
+          schema:
+            type: boolean
+          description: Filter by active status
+      responses:
+        '200':
+          description: List of policies
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Policy'
+  /policies/{id}:
+    put:
+      tags: [Policy Management]
+      summary: Update policy
+      security:
+        - HMACAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Policy ID
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePolicyRequest'
+      responses:
+        '200':
+          description: Policy updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: updated
+  /preflight:
+    post:
+      tags: [Policy Enforcement]
+      summary: Evaluate preflight policies
+      security:
+        - HMACAuth: []
+      parameters:
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreflightRequest'
+      responses:
+        '200':
+          description: Preflight decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreflightResponse'
+  /evidence/{id}:
+    get:
+      tags: [Evidence Management]
+      summary: Get evidence by ID
+      security:
+        - HMACAuth: []
+        - AuditorToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Evidence ID
+      responses:
+        '200':
+          description: Evidence metadata and signed URL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceResponse'
+        '404':
+          description: Evidence not found
+  /audit-packs:
+    post:
+      tags: [Audit Packs]
+      summary: Create audit pack
+      security:
+        - HMACAuth: []
+      parameters:
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAuditPackRequest'
+      responses:
+        '201':
+          description: Audit pack created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateAuditPackResponse'
+  /audit-packs/{id}:
+    get:
+      tags: [Audit Packs]
+      summary: Get audit pack by ID
+      security:
+        - HMACAuth: []
+        - AuditorToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Audit pack ID
+      responses:
+        '200':
+          description: Audit pack details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPack'
+        '404':
+          description: Audit pack not found
+  /auditors/sessions:
+    post:
+      tags: [Auditor Sessions]
+      summary: Create auditor session
+      security:
+        - HMACAuth: []
+      parameters:
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAuditorSessionRequest'
+      responses:
+        '201':
+          description: Auditor session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateAuditorSessionResponse'
+  /auditors/sessions/{id}:
+    delete:
+      tags: [Auditor Sessions]
+      summary: Delete auditor session
+      security:
+        - HMACAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Session ID
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Tenant ID
+      responses:
+        '200':
+          description: Session deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: deleted
+  /audit/frameworks:
+    get:
+      tags: [Auditor Read-Only]
+      summary: List frameworks (auditor scope)
+      security:
+        - AuditorToken: []
+      responses:
+        '200':
+          description: List of frameworks (PII redacted)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FrameworkWithCoverage'
+  /audit/controls:
+    get:
+      tags: [Auditor Read-Only]  
+      summary: List controls (auditor scope)
+      security:
+        - AuditorToken: []
+      parameters:
+        - name: framework
+          in: query
+          schema:
+            type: string
+          description: Framework key
+      responses:
+        '200':
+          description: List of controls (PII redacted)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ControlWithStatus'
+  /audit/status/summary:
+    get:
+      tags: [Auditor Read-Only]
+      summary: Get compliance summary (auditor scope)
+      security:
+        - AuditorToken: []
+      responses:
+        '200':
+          description: Compliance summary (PII redacted)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceSummary'
+  /audit/audit-packs/{id}:
+    get:
+      tags: [Auditor Read-Only]
+      summary: Get audit pack (auditor scope)
+      security:
+        - AuditorToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Audit pack ID
+      responses:
+        '200':
+          description: Audit pack details (PII redacted)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPack'
+  /audit/evidence/{id}:
+    get:
+      tags: [Auditor Read-Only]
+      summary: Get evidence (auditor scope)
+      security:
+        - AuditorToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Evidence ID
+      responses:
+        '200':
+          description: Evidence metadata (PII redacted)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceResponse'
+components:
+  securitySchemes:
+    HMACAuth:
+      type: apiKey
+      in: header
+      name: X-API-Signature
+      description: HMAC-SHA256 signature for admin/operator access
+    AuditorToken:
+      type: http
+      scheme: bearer
+      description: JWT token for read-only auditor access
+  schemas:
+    FrameworkWithCoverage:
+      type: object
+      properties:
+        key:
+          type: string
+          example: "soc2"
+        name:
+          type: string
+          example: "SOC 2 Type II"
+        coverage_pct:
+          type: number
+          format: float
+          example: 85.5
+    ControlWithStatus:
+      type: object
+      properties:
+        key:
+          type: string
+          example: "edgebridge_mtls_enabled"
+        name:
+          type: string
+          example: "EdgeBridge mTLS Configuration"
+        description:
+          type: string
+          example: "Verify all EdgeBridge sites have mTLS enabled"
+        framework_key:
+          type: string
+          example: "soc2"
+        automated:
+          type: boolean
+          example: true
+        status:
+          type: string
+          enum: [pass, fail, pending, error]
+          example: "pass"
+        last_run:
+          type: string
+          format: date-time
+          example: "2024-01-15T12:00:00Z"
+        evidence_count:
+          type: integer
+          example: 3
+    ControlResult:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [pass, fail, error]
+          example: "pass"
+        evidence_ids:
+          type: array
+          items:
+            type: string
+          example: ["evd_01HX123", "evd_01HX124"]
+        message:
+          type: string
+          example: "All EdgeBridge sites have mTLS enabled"
+        run_at:
+          type: string
+          format: date-time
+          example: "2024-01-15T12:00:00Z"
+    ComplianceSummary:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+          example: "default"
+        overall_score:
+          type: number
+          format: float
+          example: 87.3
+        frameworks:
+          type: array
+          items:
+            type: object
+            properties:
+              framework_key:
+                type: string
+                example: "soc2"
+              coverage_pct:
+                type: number
+                format: float
+                example: 85.5
+              risk_score:
+                type: number
+                format: float
+                example: 2.3
+        violations:
+          type: object
+          properties:
+            open_count:
+              type: integer
+              example: 2
+            high_severity:
+              type: integer
+              example: 0
+            medium_severity:
+              type: integer
+              example: 1
+            low_severity:
+              type: integer
+              example: 1
+    Violation:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "vio_01HX567"
+        tenant_id:
+          type: string
+          example: "default"
+        control_key:
+          type: string
+          example: "backup_encrypted"
+        severity:
+          type: string
+          enum: [high, medium, low]
+          example: "medium"
+        status:
+          type: string
+          enum: [open, resolved, acknowledged]
+          example: "open"
+        message:
+          type: string
+          example: "Backup encryption not enabled for database backups"
+        detected_at:
+          type: string
+          format: date-time
+          example: "2024-01-15T12:00:00Z"
+        sla_breach:
+          type: boolean
+          example: false
+    Policy:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "pol_01HX890"
+        tenant_id:
+          type: string
+          example: "default"
+        name:
+          type: string
+          example: "EU Residency Policy"
+        json:
+          type: object
+          description: Policy DSL rules in JSON format
+          example:
+            rules:
+              - condition: "residency.region != 'EU'"
+                action: "block"
+                message: "Data must remain in EU region"
+        active:
+          type: boolean
+          example: true
+        created_at:
+          type: string
+          format: date-time
+          example: "2024-01-01T00:00:00Z"
+    UpdatePolicyRequest:
+      type: object
+      required: [json, active]
+      properties:
+        json:
+          type: object
+          description: Updated policy DSL rules
+        active:
+          type: boolean
+          description: Whether policy should be active
+    PreflightRequest:
+      type: object
+      required: [operation, context]
+      properties:
+        operation:
+          type: string
+          example: "deploy_service"
+        context:
+          type: object
+          description: Operational context for policy evaluation
+          example:
+            service_name: "user-api"
+            region: "us-east-1"
+            database_encrypted: true
+    PreflightResponse:
+      type: object
+      properties:
+        decision:
+          type: string
+          enum: [allow, block]
+          example: "allow"
+        violations:
+          type: array
+          items:
+            type: object
+            properties:
+              policy_id:
+                type: string
+                example: "pol_01HX890"
+              rule:
+                type: string
+                example: "residency.region != 'EU'"
+              message:
+                type: string
+                example: "Service deployment blocked: must deploy in EU region"
+        metadata:
+          type: object
+          properties:
+            evaluated_policies:
+              type: integer
+              example: 5
+            evaluation_time_ms:
+              type: number
+              example: 23.5
+    EvidenceResponse:
+      type: object
+      properties:
+        signed_url:
+          type: string
+          format: uri
+          example: "https://s3.amazonaws.com/evidence/signed-url-here"
+        meta:
+          type: object
+          description: Evidence metadata
+          example:
+            collection_type: "scheduled"
+            system: "edgebridge"
+        hash:
+          type: string
+          example: "sha256:abc123def456..."
+        expires_at:
+          type: string
+          format: date-time
+          example: "2024-04-15T12:00:00Z"
+    CreateAuditPackRequest:
+      type: object
+      required: [framework]
+      properties:
+        framework:
+          type: string
+          example: "soc2"
+        since:
+          type: string
+          format: date-time
+          description: Start date for audit period
+          example: "2023-10-01T00:00:00Z"
+        until:
+          type: string
+          format: date-time  
+          description: End date for audit period
+          example: "2023-12-31T23:59:59Z"
+    CreateAuditPackResponse:
+      type: object
+      properties:
+        pack_id:
+          type: string
+          example: "pack_01HX123"
+        url_pdf:
+          type: string
+          format: uri
+          example: "https://s3.amazonaws.com/packs/soc2-2023-q4.pdf"
+        url_zip:
+          type: string
+          format: uri
+          example: "https://s3.amazonaws.com/packs/soc2-2023-q4-evidence.zip"
+        hash:
+          type: string
+          example: "sha256:pack-hash-here..."
+        anchored:
+          type: boolean
+          example: true
+        anchor_ref:
+          type: string
+          nullable: true
+          example: "anchor_xyz789"
+    AuditPack:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "pack_01HX123"
+        tenant_id:
+          type: string
+          example: "default"
+        framework_key:
+          type: string
+          example: "soc2"
+        period_start:
+          type: string
+          format: date-time
+          example: "2023-10-01T00:00:00Z"
+        period_end:
+          type: string
+          format: date-time
+          example: "2023-12-31T23:59:59Z"
+        url_pdf:
+          type: string
+          format: uri
+          example: "https://s3.amazonaws.com/packs/soc2-2023-q4.pdf"
+        url_zip:
+          type: string
+          format: uri
+          example: "https://s3.amazonaws.com/packs/soc2-2023-q4-evidence.zip"
+        hash_sha256:
+          type: string
+          example: "sha256:pack-hash-here..."
+        anchored:
+          type: boolean
+          example: true
+        anchor_ref:
+          type: string
+          nullable: true
+          example: "anchor_xyz789"
+        created_at:
+          type: string
+          format: date-time
+          example: "2024-01-01T12:00:00Z"
+    CreateAuditorSessionRequest:
+      type: object
+      required: [scope, expires_at]
+      properties:
+        scope:
+          type: array
+          items:
+            type: string
+          example: ["soc2", "iso27001"]
+          description: Framework scopes for auditor access
+        expires_at:
+          type: string
+          format: date-time
+          example: "2024-01-18T12:00:00Z"
+          description: Session expiration (max 72 hours)
+    CreateAuditorSessionResponse:
+      type: object
+      properties:
+        session_id:
+          type: string
+          example: "ses_01HX456"
+        magic_link:
+          type: string
+          format: uri
+          example: "https://compliance.veriduct.com/v1/compliance/audit?token=..."
+        expires_at:
+          type: string
+          format: date-time
+          example: "2024-01-18T12:00:00Z"

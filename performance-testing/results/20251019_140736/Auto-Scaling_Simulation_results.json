@@ -1,0 +1,14 @@
+{
+  "test_name": "Auto-Scaling Simulation",
+  "test_file": "scaling-tests/auto-scaling-test.js",
+  "vus": 500,
+  "duration": "6m",
+  "requests": 170966,
+  "rps": 474,
+  "error_rate": ".0204",
+  "avg_response_time": 356,
+  "p95_response_time": 686,
+  "p99_response_time": 1030,
+  "passed": true,
+  "timestamp": "2025-10-19T08:40:57Z"
+}

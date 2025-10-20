@@ -1,0 +1,107 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: relayx-delivery
+  annotations:
+    run.googleapis.com/ingress: none
+    run.googleapis.com/execution-environment: gen2
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/cpu-throttling: "false"
+        autoscaling.knative.dev/minScale: "3"
+        autoscaling.knative.dev/maxScale: "50"
+    spec:
+      serviceAccountName: relayx-delivery@PROJECT_ID.iam.gserviceaccount.com
+      containerConcurrency: 1
+      timeoutSeconds: 900
+      containers:
+      - image: gcr.io/PROJECT_ID/relayx:latest
+        args: ["delivery"]
+        ports:
+        - name: http1
+          containerPort: 8080
+        - name: metrics
+          containerPort: 2112
+        resources:
+          limits:
+            cpu: "2"
+            memory: "2Gi"
+          requests:
+            cpu: "1"
+            memory: "1Gi"
+        env:
+        - name: RELAYX_ENV
+          value: "production"
+        - name: RELAYX_LOG_LEVEL
+          value: "info"
+        - name: RELAYX_DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: relayx-secrets
+              key: database-url
+        - name: RELAYX_REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: relayx-secrets
+              key: redis-url
+        - name: RELAYX_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: relayx-secrets
+              key: webhook-secret
+        - name: RELAYX_DELIVERY_ENABLED
+          value: "true"
+        - name: RELAYX_DELIVERY_WORKERS
+          value: "20"
+        - name: RELAYX_DELIVERY_TIMEOUT
+          value: "30s"
+        - name: RELAYX_DELIVERY_MAX_RETRIES
+          value: "3"
+        - name: RELAYX_DELIVERY_RETRY_BACKOFF
+          value: "exponential"
+        - name: RELAYX_DELIVERY_MAX_BACKOFF
+          value: "1h"
+        - name: RELAYX_DELIVERY_JITTER
+          value: "0.1"
+        - name: RELAYX_DELIVERY_CIRCUIT_BREAKER_THRESHOLD
+          value: "5"
+        - name: RELAYX_DELIVERY_CIRCUIT_BREAKER_TIMEOUT
+          value: "60s"
+        - name: RELAYX_TRACING_ENABLED
+          value: "true"
+        - name: RELAYX_TRACING_EXPORTER
+          value: "gcp"
+        - name: RELAYX_METRICS_ENABLED
+          value: "true"
+        - name: RELAYX_METRICS_ADDR
+          value: ":2112"
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 15
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 10
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 60
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+  traffic:
+  - percent: 100
+    latestRevision: true

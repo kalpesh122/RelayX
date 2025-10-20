@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package trace;
+
+option go_package = "github.com/relayx/backend/proto/trace";
+
+// TraceCapture service for lineage insertion
+service TraceCapture {
+  rpc InsertLineage(InsertLineageRequest) returns (InsertLineageResponse);
+}
+
+// InsertLineageRequest represents a lineage insertion request
+message InsertLineageRequest {
+  string tenant_id = 1;
+  int64 attempt_id = 2;
+  string event_id = 3;
+  string subscription_id = 4;
+  string endpoint_id = 5;
+  string event_type = 6;
+  int64 delivered_at = 7;
+  optional int64 block_id = 8;
+  optional ReceiptRef receipt_ref = 9;
+  repeated string field_paths = 10;
+  Payload payload = 11;
+}
+
+// InsertLineageResponse represents the response to lineage insertion
+message InsertLineageResponse {
+  bool success = 1;
+  optional string error = 2;
+}
+
+// ReceiptRef represents receipt reference data
+message ReceiptRef {
+  int64 attempt_id = 1;
+  optional int64 block_id = 2;
+  optional string signature = 3;
+  int64 timestamp = 4;
+}
+
+// Payload represents structured payload data
+message Payload {
+  map<string, PayloadValue> fields = 1;
+}
+
+// PayloadValue represents a typed value in the payload
+message PayloadValue {
+  oneof value {
+    string string_value = 1;
+    int64 int_value = 2;
+    double float_value = 3;
+    bool bool_value = 4;
+    PayloadObject object_value = 5;
+    PayloadArray array_value = 6;
+  }
+}
+
+// PayloadObject represents nested object data
+message PayloadObject {
+  map<string, PayloadValue> fields = 1;
+}
+
+// PayloadArray represents array data
+message PayloadArray {
+  repeated PayloadValue values = 1;
+}

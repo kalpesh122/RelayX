@@ -1,0 +1,14 @@
+{
+  "test_name": "ComplianceHub Baseline Test",
+  "test_file": "load-tests/k6-compliancehub-test.js",
+  "vus": 100,
+  "duration": "5m",
+  "requests": 28758,
+  "rps": 95,
+  "error_rate": ".0869",
+  "avg_response_time": 374,
+  "p95_response_time": 743,
+  "p99_response_time": 1173,
+  "passed": true,
+  "timestamp": "2025-10-19T08:38:06Z"
+}

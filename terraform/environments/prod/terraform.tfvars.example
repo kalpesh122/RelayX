@@ -1,0 +1,84 @@
+# Production Environment Configuration for RelayX
+
+# Basic Configuration
+project_id  = "your-gcp-project-id"
+region      = "us-central1"
+environment = "prod"
+
+# Database Configuration
+database_tier      = "db-custom-4-15360"  # 4 vCPUs, 15 GB RAM
+database_disk_size = 500                   # 500 GB SSD
+
+database_backup_config = {
+  enabled                        = true
+  start_time                     = "02:00"
+  location                       = "us"
+  point_in_time_recovery_enabled = true
+  transaction_log_retention_days = 7
+  retained_backups              = 30
+}
+
+# Redis Configuration
+redis_tier        = "STANDARD_HA"  # High availability
+redis_memory_size = 8               # 8 GB memory
+
+# Application Secrets (use strong values in production!)
+api_key_secret = "your-super-strong-api-key-secret-32-chars-min"
+webhook_secret = "your-super-strong-webhook-secret-32-chars-min"
+
+# GitHub Configuration for CI/CD
+github_owner = "your-github-username-or-org"
+github_repo  = "relayx"
+
+# Application URLs
+api_base_url = "https://relayx-api-your-hash-uc.a.run.app"
+
+# Monitoring Configuration
+notification_email = "alerts@yourcompany.com"
+slack_webhook_url  = "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK"
+
+# Budget Configuration
+budget_amount = 1000  # $1000/month budget
+budget_alert_thresholds = [50, 75, 90, 100]
+
+# Cloud Run Configuration
+cloud_run_config = {
+  api = {
+    min_scale = 2
+    max_scale = 100
+    cpu       = "2"
+    memory    = "2Gi"
+  }
+  scheduler = {
+    min_scale = 3
+    max_scale = 20
+    cpu       = "2"
+    memory    = "2Gi"
+  }
+  delivery = {
+    min_scale = 5
+    max_scale = 100
+    cpu       = "2"
+    memory    = "2Gi"
+  }
+  websocket = {
+    min_scale = 3
+    max_scale = 50
+    cpu       = "2"
+    memory    = "2Gi"
+  }
+}
+
+# Security Configuration
+allowed_ingress_cidrs       = ["0.0.0.0/0"]  # Consider restricting in production
+enable_private_google_access = true
+
+# Feature Flags
+enable_monitoring     = true
+enable_logging        = true
+enable_tracing        = true
+enable_scheduled_jobs = true
+
+# Backup and DR
+backup_retention_days      = 90
+enable_cross_region_backup = true

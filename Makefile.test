@@ -1,0 +1,186 @@
+# RelayX Backend Testing Makefile
+# Comprehensive testing for all services and flows
+
+.PHONY: help test test-setup test-flows test-python test-node test-bash test-load test-all clean
+
+# Default target
+help:
+	@echo "RelayX Backend Testing Commands"
+	@echo "=============================="
+	@echo ""
+	@echo "Setup Commands:"
+	@echo "  setup          - Setup test environment with Docker"
+	@echo "  infrastructure - Start database and Redis only"
+	@echo "  clean          - Clean up test environment"
+	@echo ""
+	@echo "Testing Commands:"
+	@echo "  test           - Run basic flow tests (bash)"
+	@echo "  test-python    - Run comprehensive Python tests"
+	@echo "  test-node      - Run Node.js performance tests"
+	@echo "  test-load      - Run load testing"
+	@echo "  test-all       - Run all test suites"
+	@echo ""
+	@echo "Service Testing:"
+	@echo "  test-compliance - Test ComplianceHub flows"
+	@echo "  test-revenue    - Test RevenueGrid flows"
+	@echo "  test-trace      - Test TraceGraph flows"
+	@echo "  test-errors     - Test error handling"
+	@echo "  test-auth       - Test authentication flows"
+	@echo ""
+	@echo "Development:"
+	@echo "  logs           - Show service logs"
+	@echo "  status         - Check service status"
+	@echo "  restart        - Restart all services"
+
+# Setup test environment
+setup:
+	@echo "🔧 Setting up test environment..."
+	./test_setup.sh setup
+
+# Start only infrastructure (DB, Redis)
+infrastructure:
+	@echo "🚀 Starting infrastructure services..."
+	docker-compose up -d postgres redis
+	@echo "⏳ Waiting for services to be ready..."
+	sleep 10
+	@echo "✅ Infrastructure ready"
+
+# Basic bash flow tests
+test:
+	@echo "🧪 Running basic flow tests..."
+	./test_flows.sh all
+
+# Individual service tests
+test-compliance:
+	@echo "🔍 Testing ComplianceHub flows..."
+	./test_flows.sh compliance
+
+test-revenue:
+	@echo "💰 Testing RevenueGrid flows..."
+	./test_flows.sh revenue
+
+test-trace:
+	@echo "🔍 Testing TraceGraph flows..."
+	./test_flows.sh trace
+
+test-errors:
+	@echo "🚨 Testing error handling..."
+	./test_flows.sh errors
+
+test-auth:
+	@echo "🔐 Testing authentication..."
+	./test_flows.sh auth
+
+# Comprehensive Python tests
+test-python:
+	@echo "🐍 Running comprehensive Python tests..."
+	@command -v python3 >/dev/null 2>&1 || { echo "Python 3 is required"; exit 1; }
+	@python3 -c "import requests" 2>/dev/null || { echo "Installing requests..."; pip3 install requests; }
+	python3 mock_server_test.py
+
+# Node.js performance tests
+test-node:
+	@echo "🟢 Running Node.js performance tests..."
+	@command -v node >/dev/null 2>&1 || { echo "Node.js is required"; exit 1; }
+	@npm list axios >/dev/null 2>&1 || { echo "Installing axios..."; npm install axios; }
+	node test-flows.js
+
+# Load testing
+test-load:
+	@echo "📈 Running load tests..."
+	@command -v curl >/dev/null 2>&1 || { echo "curl is required"; exit 1; }
+	@echo "Testing health endpoint with concurrent requests..."
+	@for i in {1..10}; do \
+		(for j in {1..10}; do curl -s http://localhost:8080/health >/dev/null; done) & \
+	done; \
+	wait; \
+	echo "✅ Load test completed"
+
+# Run all test suites
+test-all: infrastructure
+	@echo "🧪 Running all test suites..."
+	@echo ""
+	@$(MAKE) -f Makefile.test test
+	@echo ""
+	@$(MAKE) -f Makefile.test test-python
+	@echo ""
+	@$(MAKE) -f Makefile.test test-node
+	@echo ""
+	@$(MAKE) -f Makefile.test test-load
+	@echo ""
+	@echo "🎉 All tests completed!"
+
+# Service management
+logs:
+	@echo "📋 Showing service logs..."
+	docker-compose logs -f --tail=100
+
+status:
+	@echo "📊 Service Status:"
+	@echo "=================="
+	@docker-compose ps
+	@echo ""
+	@echo "🏥 Health Checks:"
+	@curl -s http://localhost:8080/health 2>/dev/null | head -c 100 || echo "ComplianceHub: Not responding"
+	@echo ""
+	@curl -s http://localhost:8081/health 2>/dev/null | head -c 100 || echo "RevenueGrid: Not responding" 
+	@echo ""
+	@curl -s http://localhost:8082/health 2>/dev/null | head -c 100 || echo "TraceGraph: Not responding"
+
+restart:
+	@echo "🔄 Restarting services..."
+	docker-compose restart
+
+# Database operations
+migrate:
+	@echo "🗄️  Running database migrations..."
+	@command -v migrate >/dev/null 2>&1 || { echo "golang-migrate is required"; exit 1; }
+	migrate -path migrations -database "postgres://relayx:relayx_password@localhost:5432/relayx?sslmode=disable" up
+
+seed:
+	@echo "🌱 Seeding test data..."
+	@docker-compose exec postgres psql -U relayx -d relayx -c "\
+		INSERT INTO compliance_frameworks (key, name) VALUES \
+		('soc2', 'SOC 2 Type II'), \
+		('gdpr', 'GDPR') \
+		ON CONFLICT (key) DO NOTHING;"
+
+# Development helpers
+install-deps:
+	@echo "📦 Installing test dependencies..."
+	@command -v python3 >/dev/null 2>&1 && pip3 install requests || echo "Python 3 not found"
+	@command -v node >/dev/null 2>&1 && npm install axios || echo "Node.js not found"
+	@command -v docker >/dev/null 2>&1 || echo "⚠️  Docker is required"
+	@command -v docker-compose >/dev/null 2>&1 || echo "⚠️  Docker Compose is required"
+	@command -v curl >/dev/null 2>&1 || echo "⚠️  curl is required"
+
+# Performance monitoring
+monitor:
+	@echo "📊 Starting performance monitoring..."
+	@echo "Prometheus: http://localhost:9090"
+	@echo "Grafana: http://localhost:3000 (admin/admin)"
+	@echo "Jaeger: http://localhost:16686"
+	docker-compose up -d prometheus grafana jaeger
+
+# Security testing
+test-security:
+	@echo "🔒 Running basic security tests..."
+	@echo "Testing authentication bypass attempts..."
+	@curl -s -w "%{http_code}" http://localhost:8080/v1/compliance/frameworks | grep -q "401" && echo "✅ Auth bypass blocked" || echo "❌ Auth bypass possible"
+	@echo "Testing SQL injection attempts..."
+	@curl -s -w "%{http_code}" "http://localhost:8080/v1/compliance/frameworks?tenant_id='; DROP TABLE users; --" | grep -q "400\|401" && echo "✅ SQL injection blocked" || echo "❌ SQL injection possible"
+
+# Cleanup
+clean:
+	@echo "🧹 Cleaning up test environment..."
+	docker-compose down -v
+	@docker volume ls -q | grep relayx | xargs -r docker volume rm
+	@docker network ls -q | grep relayx | xargs -r docker network rm
+	@rm -f .env.test coverage.out coverage.html
+	@echo "✅ Cleanup completed"
+
+# Quick development cycle
+dev: infrastructure migrate seed test-all
+
+# CI/CD pipeline simulation
+ci: clean setup test-all clean

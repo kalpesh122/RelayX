@@ -1,0 +1,14 @@
+{
+  "test_name": "ComplianceHub Stress Test",
+  "test_file": "load-tests/k6-compliancehub-test.js",
+  "vus": 500,
+  "duration": "3m",
+  "requests": 80461,
+  "rps": 447,
+  "error_rate": ".0198",
+  "avg_response_time": 423,
+  "p95_response_time": 763,
+  "p99_response_time": 1121,
+  "passed": true,
+  "timestamp": "2025-10-19T08:38:59Z"
+}

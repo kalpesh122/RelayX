@@ -1,0 +1,162 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trace-api
+  namespace: relayx
+  labels:
+    app: trace-api
+    component: trace-graph
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: trace-api
+  template:
+    metadata:
+      labels:
+        app: trace-api
+        component: trace-graph
+    spec:
+      serviceAccountName: trace-api
+      containers:
+      - name: trace-api
+        image: gcr.io/relayx-prod/trace-api:latest
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: ENV
+          value: "production"
+        - name: PORT
+          value: "8080"
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: trace-secrets
+              key: database-url
+        - name: TOKEN_HKDF_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: trace-secrets
+              key: token-secret
+        - name: API_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: trace-secrets
+              key: api-token
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 1000m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 65532
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trace-api
+  namespace: relayx
+  labels:
+    app: trace-api
+    component: trace-graph
+spec:
+  type: ClusterIP
+  ports:
+  - port: 80
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: trace-api
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trace-api
+  namespace: relayx
+  labels:
+    app: trace-api
+    component: trace-graph
+  annotations:
+    iam.gke.io/gcp-service-account: trace-api@relayx-prod.iam.gserviceaccount.com
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: trace-api
+  namespace: relayx
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: trace-api
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trace-api
+  namespace: relayx
+spec:
+  podSelector:
+    matchLabels:
+      app: trace-api
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: relayx
+    ports:
+    - protocol: TCP
+      port: 8080
+  egress:
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 5432  # PostgreSQL
+    - protocol: TCP
+      port: 443   # HTTPS
+    - protocol: UDP
+      port: 53    # DNS

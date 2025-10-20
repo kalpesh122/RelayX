@@ -1,0 +1,191 @@
+# TrustMesh Enterprise - Docker Compose for local development
+version: '3.8'
+
+services:
+  # TrustMesh Ledger Service
+  trustmesh-ledger:
+    build:
+      context: ../..
+      dockerfile: deployments/trustmesh/Dockerfile.ledger
+    container_name: trustmesh-ledger
+    ports:
+      - "8081:8080"
+      - "9091:9090"
+    environment:
+      - DATABASE_URL=postgres://relayx:password@postgres:5432/relayx?sslmode=disable
+      - LOG_LEVEL=debug
+      - ENVIRONMENT=development
+      - METRICS_ADDR=:9090
+      - BLOCK_SEAL_INTERVAL=10s
+      - MAX_RECEIPTS_PER_BLOCK=100
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - relayx-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # TrustMesh API Service
+  trustmesh-api:
+    build:
+      context: ../..
+      dockerfile: deployments/trustmesh/Dockerfile.api
+    container_name: trustmesh-api
+    ports:
+      - "8082:8080"
+      - "9092:9090"
+    environment:
+      - DATABASE_URL=postgres://relayx:password@postgres:5432/relayx?sslmode=disable
+      - REDIS_URL=redis://redis:6379/2
+      - LOG_LEVEL=debug
+      - ENVIRONMENT=development
+      - HTTP_ADDR=:8080
+      - METRICS_ADDR=:9090
+      - JWT_SECRET=dev-secret-key-change-in-production
+      - KMS_PROVIDER=mock
+      - DEFAULT_REGION=us-central1
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - relayx-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # TrustMesh Worker Service
+  trustmesh-worker:
+    build:
+      context: ../..
+      dockerfile: deployments/trustmesh/Dockerfile.worker
+    container_name: trustmesh-worker
+    ports:
+      - "9093:9090"
+    environment:
+      - DATABASE_URL=postgres://relayx:password@postgres:5432/relayx?sslmode=disable
+      - LOG_LEVEL=debug
+      - ENVIRONMENT=development
+      - METRICS_ADDR=:9090
+      - QUARANTINE_CLEANUP_INTERVAL=30s
+      - RETENTION_CLEANUP_INTERVAL=5m
+      - COMPLIANCE_CHECK_INTERVAL=1m
+      - MAX_QUARANTINE_AGE_DAYS=7
+      - AUDIT_LOG_RETENTION_YEARS=1
+      - RECEIPT_RETENTION_DAYS=30
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - relayx-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9090/health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # PostgreSQL Database (shared with main RelayX)
+  postgres:
+    image: postgres:15-alpine
+    container_name: relayx-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=relayx
+      - POSTGRES_USER=relayx
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../../migrations:/docker-entrypoint-initdb.d:ro
+    networks:
+      - relayx-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U relayx"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis (shared with main RelayX)
+  redis:
+    image: redis:7-alpine
+    container_name: relayx-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - relayx-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+
+  # Prometheus for metrics collection
+  prometheus:
+    image: prom/prometheus:v2.45.0
+    container_name: trustmesh-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    networks:
+      - relayx-network
+    restart: unless-stopped
+
+  # Grafana for metrics visualization
+  grafana:
+    image: grafana/grafana:10.0.0
+    container_name: trustmesh-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    networks:
+      - relayx-network
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+networks:
+  relayx-network:
+    driver: bridge

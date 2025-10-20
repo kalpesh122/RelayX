@@ -1,0 +1,263 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: compliancehub
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: compliancehub-config
+  namespace: compliancehub
+data:
+  STORAGE_BACKEND: "s3"
+  PACK_SIGNER: "veriduct-compliance-v1"
+  API_BASE_URL: "https://compliance.veriduct.com"
+  MAX_AUDITOR_SESSION_HOURS: "72"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: compliancehub-secrets
+  namespace: compliancehub
+type: Opaque
+data:
+  # Base64 encoded values - replace with actual secrets
+  PG_DSN: cG9zdGdyZXNxbDovL3VzZXI6cGFzc0Bsb2NhbGhvc3Q6NTQzMi9jb21wbGlhbmNl
+  API_AUTH_HMAC_SECRET: c2VjcmV0LWhtYWMta2V5LWNoYW5nZS1tZQ==
+  AUDITOR_TOKEN_SECRET: c2VjcmV0LWF1ZGl0b3Ita2V5LWNoYW5nZS1tZQ==
+  S3_BUCKET: dmVyaWR1Y3QtY29tcGxpYW5jZQ==
+  S3_REGION: dXMtZWFzdC0x
+  TRUSTMESH_URL: aHR0cHM6Ly90cnVzdG1lc2gudmVyaWR1Y3QuY29t
+  TRUSTMESH_API_KEY: dHJ1c3RtZXNoLWFwaS1rZXk=
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: comp-api
+  namespace: compliancehub
+  labels:
+    app: comp-api
+    component: compliancehub
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: comp-api
+  template:
+    metadata:
+      labels:
+        app: comp-api
+        component: compliancehub
+    spec:
+      containers:
+      - name: comp-api
+        image: veriduct/comp-api:latest
+        ports:
+        - containerPort: 8080
+        env:
+        - name: PORT
+          value: "8080"
+        envFrom:
+        - configMapRef:
+            name: compliancehub-config
+        - secretRef:
+            name: compliancehub-secrets
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: comp-api-service
+  namespace: compliancehub
+spec:
+  selector:
+    app: comp-api
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: comp-engine
+  namespace: compliancehub
+  labels:
+    app: comp-engine
+    component: compliancehub
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: comp-engine
+  template:
+    metadata:
+      labels:
+        app: comp-engine
+        component: compliancehub
+    spec:
+      containers:
+      - name: comp-engine
+        image: veriduct/comp-engine:latest
+        envFrom:
+        - configMapRef:
+            name: compliancehub-config
+        - secretRef:
+            name: compliancehub-secrets
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 300m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: comp-harvester
+  namespace: compliancehub
+  labels:
+    app: comp-harvester
+    component: compliancehub
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: comp-harvester
+  template:
+    metadata:
+      labels:
+        app: comp-harvester
+        component: compliancehub
+    spec:
+      containers:
+      - name: comp-harvester
+        image: veriduct/comp-harvester:latest
+        envFrom:
+        - configMapRef:
+            name: compliancehub-config
+        - secretRef:
+            name: compliancehub-secrets
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: comp-auditpack
+  namespace: compliancehub
+  labels:
+    app: comp-auditpack
+    component: compliancehub
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: comp-auditpack
+  template:
+    metadata:
+      labels:
+        app: comp-auditpack
+        component: compliancehub
+    spec:
+      containers:
+      - name: comp-auditpack
+        image: veriduct/comp-auditpack:latest
+        envFrom:
+        - configMapRef:
+            name: compliancehub-config
+        - secretRef:
+            name: compliancehub-secrets
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: comp-scheduler
+  namespace: compliancehub
+  labels:
+    app: comp-scheduler
+    component: compliancehub
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: comp-scheduler
+  template:
+    metadata:
+      labels:
+        app: comp-scheduler
+        component: compliancehub
+    spec:
+      containers:
+      - name: comp-scheduler
+        image: veriduct/comp-scheduler:latest
+        envFrom:
+        - configMapRef:
+            name: compliancehub-config
+        - secretRef:
+            name: compliancehub-secrets
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: compliancehub-ingress
+  namespace: compliancehub
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  tls:
+  - hosts:
+    - compliance.veriduct.com
+    secretName: compliancehub-tls
+  rules:
+  - host: compliance.veriduct.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: comp-api-service
+            port:
+              number: 80

@@ -1,0 +1,170 @@
+syntax = "proto3";
+
+package edgebridge.v1;
+
+option go_package = "github.com/relayx/backend/pkg/edgebridge/pb";
+
+import "google/protobuf/timestamp.proto";
+
+// EdgeBridge service for durable inbox streaming
+service EdgeBridge {
+  // Bidirectional streaming for fetch/ack/nack/heartbeat
+  rpc StreamFetch(stream AgentFrame) returns (stream ServerFrame);
+  
+  // Agent health and status
+  rpc AgentStatus(AgentStatusRequest) returns (AgentStatusResponse);
+}
+
+// Agent-to-server frame types
+message AgentFrame {
+  oneof frame {
+    OpenRequest open = 1;
+    AckRequest ack = 2;
+    NackRequest nack = 3;
+    HeartbeatRequest heartbeat = 4;
+    CloseRequest close = 5;
+  }
+}
+
+// Server-to-agent frame types
+message ServerFrame {
+  oneof frame {
+    OpenResponse open_response = 1;
+    Message message = 2;
+    LeaseExpired lease_expired = 3;
+    ErrorResponse error = 4;
+    CloseResponse close_response = 5;
+  }
+}
+
+// Open connection request
+message OpenRequest {
+  string agent_id = 1;
+  string agent_token = 2;
+  repeated string inbox_ids = 3;
+  repeated int32 partitions = 4; // specific partitions, empty = all
+  int32 max_inflight = 5; // max concurrent leased messages
+  string agent_version = 6;
+  map<string, string> metadata = 7;
+}
+
+message OpenResponse {
+  bool success = 1;
+  string error_message = 2;
+  string session_id = 3;
+  int32 lease_ttl_seconds = 4;
+  repeated InboxInfo inbox_info = 5;
+}
+
+message InboxInfo {
+  string inbox_id = 1;
+  string name = 2;
+  int32 total_partitions = 3;
+  repeated int32 assigned_partitions = 4;
+  int64 total_depth = 5; // total unacked messages
+}
+
+// Message delivered from inbox to agent
+message Message {
+  string inbox_id = 1;
+  int32 partition = 2;
+  int64 seq_no = 3;
+  string lease_id = 4;
+  google.protobuf.Timestamp lease_deadline = 5;
+  
+  // Event content
+  string event_id = 6;
+  string delivery_id = 7;
+  bytes payload = 8; // decrypted payload
+  map<string, string> headers = 9;
+  string shard_key = 10;
+  
+  // Metadata
+  int32 attempt_count = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp visible_at = 13;
+}
+
+// Acknowledge successful processing
+message AckRequest {
+  string lease_id = 1;
+  int64 seq_no = 2;
+  google.protobuf.Timestamp processed_at = 3;
+  map<string, string> metadata = 4; // delivery metadata
+}
+
+// Negative acknowledge (retry later)
+message NackRequest {
+  string lease_id = 1;
+  int64 seq_no = 2;
+  string reason = 3;
+  bool requeue = 4; // true = requeue, false = DLQ
+  int32 delay_seconds = 5; // custom delay override
+  map<string, string> metadata = 6;
+}
+
+// Extend lease deadline
+message HeartbeatRequest {
+  repeated string lease_ids = 1;
+  google.protobuf.Timestamp timestamp = 2;
+}
+
+// Close connection gracefully
+message CloseRequest {
+  string reason = 1;
+  bool drain_inflight = 2; // wait for inflight acks before closing
+}
+
+message CloseResponse {
+  bool success = 1;
+  int32 inflight_count = 2;
+}
+
+// Lease expiration notification
+message LeaseExpired {
+  string lease_id = 1;
+  int64 seq_no = 2;
+  string reason = 3;
+}
+
+// Error response
+message ErrorResponse {
+  string code = 1;
+  string message = 2;
+  map<string, string> metadata = 3;
+  google.protobuf.Timestamp timestamp = 4;
+}
+
+// Agent status check
+message AgentStatusRequest {
+  string agent_id = 1;
+}
+
+message AgentStatusResponse {
+  string agent_id = 1;
+  string status = 2;
+  google.protobuf.Timestamp last_seen = 3;
+  string version = 4;
+  repeated InboxStatus inbox_status = 5;
+  AgentMetrics metrics = 6;
+}
+
+message InboxStatus {
+  string inbox_id = 1;
+  string name = 2;
+  int64 total_depth = 3;
+  int64 leased_count = 4;
+  int64 fetch_rate = 5; // messages/sec
+  int64 ack_rate = 6; // acks/sec
+  double lag_seconds = 7; // oldest unacked message age
+}
+
+message AgentMetrics {
+  int64 messages_fetched_total = 1;
+  int64 messages_acked_total = 2;
+  int64 messages_nacked_total = 3;
+  int64 connection_count = 4;
+  double avg_processing_time_ms = 5;
+  double fetch_rate_per_sec = 6;
+  google.protobuf.Timestamp last_reset = 7;
+}
